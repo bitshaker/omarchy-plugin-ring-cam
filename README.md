@@ -1,0 +1,158 @@
+# Omarchy Ring Cameras
+
+A native Omarchy Quattro bar plugin for Ring camera notifications, live views, and recent recorded events.
+
+The bar icon opens a live view for the selected camera. A doorbell or motion event is added to the camera's recent-events panel and creates an Omarchy notification that deep-links to the recording. Live video can be enlarged into `mpv` when needed, while right-clicking the bar icon refreshes the panel state.
+
+This project is not affiliated with Omarchy, Ring, or Amazon.
+
+## Architecture
+
+The plugin deliberately separates desktop UI from camera access:
+
+- `BarWidget.qml` and `Panel.qml` run inside the existing Omarchy shell.
+- `omarchy-ring-bridge.service` listens to local MQTT events, stores snapshots, and sends Omarchy notifications.
+- upstream `ring-mqtt` handles Ring authentication, push events, and on-demand RTSP.
+- a local-only Mosquitto broker connects the two services.
+- Qt Multimedia displays the selected RTSP stream inside the panel only when requested; `mpv` remains available for enlarged and multi-camera views.
+
+Everything runs natively as your user. Docker is not used.
+
+## Install
+
+From this repository:
+
+```sh
+./install.sh
+omarchy-ring setup-native
+```
+
+The native setup uses Omarchy's package helpers to install official Arch packages (`nodejs-lts-jod`, `npm`, `mosquitto`, `jq`, `mpv`, `ffmpeg`, and `qt6-multimedia`) plus AUR `go2rtc`. It installs pinned upstream `ring-mqtt` 5.9.3 under `~/.local/share/omarchy-ring/`.
+
+After native setup, open the Ring icon in the bar and sign in there. The panel handles Ring's 2FA challenge and keeps any error visible so you can correct it without reopening a terminal. `omarchy-ring authenticate` opens the same sign-in panel.
+
+Your password and 2FA code travel to the local authentication helper over standard input, never as command-line arguments. Neither value is saved or logged. The helper exchanges them directly with Ring and saves only the resulting refresh token in:
+
+```text
+~/.local/share/omarchy-ring/ring-mqtt/ring-state.json
+```
+
+The file and parent service directory are user-owned. The installer sets the token file to mode `0600`.
+
+## Usage
+
+- Left-click the camera icon to open the panel.
+- Choose **Sign in** or **Reconnect** in the panel to authenticate with Ring.
+- Select a camera to start its live view inside the panel.
+- Cameras reported offline by `ring-mqtt` are labeled before playback; unknown or stale status is protected by a 12-second live-start timeout.
+- Choose **Events** to browse captured event snapshots and the five most recent motion or doorbell recordings exposed by `ring-mqtt`.
+- Choose **View event** to play a recording in the panel, then **Back to live** to return to the camera.
+- Choose **Embiggen** to move the selected live view into `mpv` and close the panel.
+- Choose **Embiggen all**, or middle-click the icon, to open all cameras externally and close the panel.
+- Right-click the icon to refresh state.
+- Click a Ring event notification to open the originating camera and recorded event directly.
+
+Useful commands:
+
+```sh
+omarchy-ring list
+omarchy-ring status
+omarchy-ring open [camera-id]
+omarchy-ring view <camera-id>
+omarchy-ring view-all
+omarchy-ring test-notification
+omarchy-ring logs bridge
+omarchy-ring logs ring-mqtt
+omarchy-ring restart
+```
+
+## Configure
+
+Run:
+
+```sh
+omarchy-ring configure
+```
+
+The file is `~/.config/omarchy-ring/config.json`:
+
+```json
+{
+  "mqttHost": "127.0.0.1",
+  "mqttPort": 1883,
+  "mqttUsername": "",
+  "mqttPassword": "",
+  "topicPrefix": "ring",
+  "rtspHost": "127.0.0.1:8554",
+  "rtspUsername": "",
+  "rtspPassword": "",
+  "notifyDing": true,
+  "notifyMotion": true,
+  "notificationDelayMs": 1800,
+  "cameraNames": {
+    "camera-device-id": "Front Door"
+  }
+}
+```
+
+Restart the bridge after changing it:
+
+```sh
+systemctl --user restart omarchy-ring-bridge.service
+```
+
+If you add RTSP credentials, put the same values in the `livestream_user` and `livestream_pass` fields of `~/.local/share/omarchy-ring/ring-mqtt/config.json`, then restart both services.
+
+## Existing ring-mqtt or MQTT installations
+
+You can skip `setup-native` and point `config.json` at an existing MQTT broker. The bridge subscribes to the standard `ring/<location>/camera/<device>/...` topics published by `ring-mqtt`. Set `rtspHost` to the externally reachable ring-mqtt RTSP host and port.
+
+Install the UI and bridge with `./install.sh`, make sure `mosquitto_sub` is present, edit the configuration, then enable only the bridge:
+
+```sh
+systemctl --user enable --now omarchy-ring-bridge.service
+```
+
+## Update
+
+The backend is pinned so an upstream release cannot silently change the authentication or streaming contract:
+
+```sh
+omarchy-ring update-backend
+```
+
+Update the `ring_mqtt_version` in `scripts/setup-native.sh` only after reviewing the upstream release and testing it.
+
+## Security and privacy
+
+- MQTT listens only on `127.0.0.1`; it is not exposed to the LAN.
+- Ring credentials are passed privately over standard input to the installed helper and are never saved or placed in process arguments.
+- Refresh tokens, plugin state, and cached snapshots are stored in user-only paths.
+- Cached event snapshots live in `~/.cache/omarchy-ring/snapshots/`.
+- All Ring video still travels through Ring cloud servers. This is not a local-camera conversion.
+- Review the upstream `ring-mqtt`, `ring-client-api`, and AUR `go2rtc` sources before installing them.
+
+## Ring limitations
+
+Ring cameras are designed for event-based and short interactive viewing. Do not use **Open all** as a continuous monitor: live streaming can drain batteries, heat cameras, and suppress motion/ding events while a stream is active.
+
+Camera availability uses Ring's health data as a practical proxy: a reported Wi-Fi network or signal means online, while explicit null Wi-Fi health fields mean offline. Wired health data is handled the same way. This device-health result takes precedence over `ring-mqtt`'s generic online heartbeat, which prevents an unplugged camera from briefly appearing online during metadata refreshes. If Ring omits connectivity health entirely, the panel reports unknown instead of guessing. Live video reports a timeout if playback does not begin within 12 seconds.
+
+The Ring API used by `ring-mqtt` is unofficial and can change without notice. End-to-end encrypted Ring cameras are not supported. Push notifications require an outbound connection to `mtalk.google.com` on TCP port 5228. Stored event playback requires an appropriate Ring Protect plan, although live view does not. Without a compatible recording, the event browser still retains the captured event snapshot and timestamp.
+
+## Validate
+
+```sh
+omarchy plugin validate .
+qmllint -I "$OMARCHY_PATH/shell" BarWidget.qml Panel.qml
+node --test tests/*.test.mjs
+bash -n install.sh bin/omarchy-ring scripts/setup-native.sh
+```
+
+## Publish
+
+`local.ring-cameras` is intentionally a local development ID. Before publishing to the Omarchy plugin marketplace, replace it in `manifest.json`, `BarWidget.qml`, `Panel.qml`, and `bin/omarchy-ring` with a namespace you control, then update the author and repository metadata.
+
+## License
+
+MIT. `ring-mqtt`, Ring client libraries, Mosquitto, go2rtc, FFmpeg, mpv, and Omarchy retain their own licenses.

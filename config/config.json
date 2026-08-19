@@ -1,0 +1,14 @@
+{
+  "mqttHost": "127.0.0.1",
+  "mqttPort": 1883,
+  "mqttUsername": "",
+  "mqttPassword": "",
+  "topicPrefix": "ring",
+  "rtspHost": "127.0.0.1:8554",
+  "rtspUsername": "",
+  "rtspPassword": "",
+  "notifyDing": true,
+  "notifyMotion": true,
+  "notificationDelayMs": 1800,
+  "cameraNames": {}
+}

@@ -1,0 +1,205 @@
+#!/bin/bash
+
+set -euo pipefail
+
+plugin_id="local.ring-cameras"
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+config_file="$config_home/omarchy-ring/config.json"
+state_file="$state_home/omarchy-ring/state.json"
+ring_mqtt_dir="$data_home/omarchy-ring/ring-mqtt"
+lib_dir="$HOME/.local/lib/omarchy-ring"
+
+usage() {
+  cat <<'EOF'
+Usage: omarchy-ring <command> [arguments]
+
+Commands:
+  open [camera-id] [event-selector]
+                        Open the panel, optionally selecting a camera or event
+  open-event <camera-id> <event-id>
+                        Open the panel at a specific notification event
+  view <camera-id>      Open one live camera in mpv
+  select-event <camera-id> <event-selector>
+                        Select one of Ring's five recent recorded events
+  view-all              Open all discovered cameras in mpv
+  list                  List discovered cameras
+  status                Show service and camera status
+  configure             Open the plugin configuration
+  authenticate          Open Ring sign-in and 2FA in the camera panel
+  setup-native          Install and configure the native Arch backend
+  test-notification     Send a clickable test notification
+  restart               Restart the Ring services
+  logs [service]        Follow logs (bridge, ring-mqtt, or mosquitto)
+  update-backend        Update ring-mqtt to the plugin's pinned version
+EOF
+}
+
+require_state() {
+  if [[ ! -r $state_file ]]; then
+    echo "No Ring state yet. Run: omarchy-ring setup-native" >&2
+    exit 1
+  fi
+}
+
+camera_json() {
+  local camera_id=$1
+  require_state
+  jq -ce --arg id "$camera_id" '.cameras[] | select(.id == $id)' "$state_file" \
+    || { echo "Unknown camera: $camera_id" >&2; exit 1; }
+}
+
+open_panel() {
+  local camera_id=${1:-}
+  local event_selector=${2:-}
+  local payload
+  payload=$(jq -cn --arg cameraId "$camera_id" --arg eventSelector "$event_selector" \
+    '{cameraId:$cameraId,eventSelector:$eventSelector}')
+  omarchy-shell shell summon "$plugin_id" "$payload"
+}
+
+open_event_panel() {
+  local camera_id=${1:?camera id is required}
+  local event_id=${2:?event id is required}
+  local payload
+  payload=$(jq -cn --arg cameraId "$camera_id" --arg eventId "$event_id" \
+    '{cameraId:$cameraId,eventId:$eventId}')
+  omarchy-shell shell summon "$plugin_id" "$payload"
+}
+
+select_event() {
+  local camera_id=${1:?camera id is required}
+  local selector=${2:?event selector is required}
+  if [[ ! $selector =~ ^(Motion|Ding|On-demand)\ [1-5]$ ]]; then
+    echo "Invalid event selector: $selector" >&2
+    exit 1
+  fi
+
+  local camera location_id mqtt_host mqtt_port mqtt_username mqtt_password topic
+  camera=$(camera_json "$camera_id")
+  location_id=$(jq -r '.locationId // empty' <<<"$camera")
+  if [[ -z $location_id ]]; then
+    echo "No Ring location is available for $camera_id" >&2
+    exit 1
+  fi
+  mqtt_host=$(jq -r '.mqttHost // "127.0.0.1"' "$config_file")
+  mqtt_port=$(jq -r '.mqttPort // 1883' "$config_file")
+  mqtt_username=$(jq -r '.mqttUsername // empty' "$config_file")
+  mqtt_password=$(jq -r '.mqttPassword // empty' "$config_file")
+  topic="$(jq -r '.topicPrefix // "ring"' "$config_file")/$location_id/camera/$camera_id/event_select/command"
+
+  local -a args=(-h "$mqtt_host" -p "$mqtt_port" -t "$topic" -m "$selector")
+  [[ -n $mqtt_username ]] && args+=(-u "$mqtt_username")
+  [[ -n $mqtt_password ]] && args+=(-P "$mqtt_password")
+  mosquitto_pub "${args[@]}"
+}
+
+view_camera() {
+  local camera_id=${1:?camera id is required}
+  local camera url name
+  camera=$(camera_json "$camera_id")
+  url=$(jq -r '.streamUrl // empty' <<<"$camera")
+  name=$(jq -r '.name // .id' <<<"$camera")
+  if [[ -z $url ]]; then
+    echo "No live stream URL is available for $name" >&2
+    exit 1
+  fi
+
+  setsid uwsm-app -- mpv \
+    --no-terminal \
+    --force-window=yes \
+    --profile=low-latency \
+    --title="Ring · $name" \
+    "$url" >/dev/null 2>&1 &
+}
+
+authenticate() {
+  if [[ ! -f $ring_mqtt_dir/init-ring-mqtt.js ]]; then
+    echo "ring-mqtt is not installed. Run: omarchy-ring setup-native" >&2
+    exit 1
+  fi
+  omarchy-shell shell summon "$plugin_id" '{"authenticate":true}'
+}
+
+case "${1:-}" in
+open)
+  open_panel "${2:-}" "${3:-}"
+  ;;
+open-event)
+  open_event_panel "${2:-}" "${3:-}"
+  ;;
+view)
+  view_camera "${2:-}"
+  ;;
+select-event)
+  select_event "${2:-}" "${3:-}"
+  ;;
+view-all)
+  require_state
+  mapfile -t ids < <(jq -r '.cameras[].id' "$state_file")
+  if ((${#ids[@]} == 0)); then
+    echo "No cameras discovered" >&2
+    exit 1
+  fi
+  for id in "${ids[@]}"; do view_camera "$id"; done
+  ;;
+list)
+  require_state
+  jq -r '.cameras[] | [.id, .name, (if .online == true then "online" elif .online == false then "offline" else "unknown" end)] | @tsv' "$state_file"
+  ;;
+status)
+  systemctl --user --no-pager --full status \
+    omarchy-ring-mosquitto.service \
+    omarchy-ring-mqtt.service \
+    omarchy-ring-bridge.service || true
+  if [[ -r $state_file ]]; then
+    echo
+    jq '{connected, error, updatedAt, cameras: [.cameras[] | {id, name, online, lastEvent}]}' "$state_file"
+  fi
+  ;;
+configure)
+  omarchy-launch-editor "$config_file"
+  ;;
+authenticate)
+  authenticate
+  ;;
+setup-native)
+  exec "$lib_dir/setup-native.sh"
+  ;;
+test-notification)
+  omarchy-notification-send \
+    --app-name omarchy-ring \
+    --urgency low \
+    --glyph "\uf030" \
+    --exec "omarchy-ring open" \
+    "Ring Cameras" "Notification delivery is working"
+  ;;
+restart)
+  systemctl --user restart omarchy-ring-mosquitto.service
+  systemctl --user restart omarchy-ring-bridge.service
+  if [[ -s $ring_mqtt_dir/ring-state.json ]]; then
+    systemctl --user restart omarchy-ring-mqtt.service
+  fi
+  ;;
+logs)
+  case "${2:-bridge}" in
+    bridge) service="omarchy-ring-bridge.service" ;;
+    ring-mqtt) service="omarchy-ring-mqtt.service" ;;
+    mosquitto) service="omarchy-ring-mosquitto.service" ;;
+    *) echo "Unknown service: $2" >&2; exit 1 ;;
+  esac
+  journalctl --user -fu "$service"
+  ;;
+update-backend)
+  exec "$lib_dir/setup-native.sh" --update
+  ;;
+-h|--help|help|'')
+  usage
+  ;;
+*)
+  echo "Unknown command: $1" >&2
+  usage >&2
+  exit 1
+  ;;
+esac

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "local.ring-cameras",
+  "name": "Ring Cameras",
+  "version": "0.3.3",
+  "author": "Omarchy Ring contributors",
+  "license": "MIT",
+  "description": "Live Ring camera views, recent recorded events, and notifications for the Omarchy bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Ring Cameras",
+    "description": "See Ring cameras, event snapshots, and launch live video.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

@@ -1,0 +1,18 @@
+[Unit]
+Description=Local MQTT broker for Omarchy Ring
+Documentation=man:mosquitto(8)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/state/omarchy-ring
+ExecStart=/usr/bin/mosquitto -c %h/.config/omarchy-ring/mosquitto.conf
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/omarchy-ring/mosquitto
+
+[Install]
+WantedBy=default.target

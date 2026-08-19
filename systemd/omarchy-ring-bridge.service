@@ -1,0 +1,19 @@
+[Unit]
+Description=Omarchy Ring notification bridge
+After=omarchy-ring-mosquitto.service
+Wants=omarchy-ring-mosquitto.service
+Before=omarchy-ring-mqtt.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node %h/.local/lib/omarchy-ring/bridge.mjs
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/omarchy-ring %h/.cache/omarchy-ring
+
+[Install]
+WantedBy=default.target

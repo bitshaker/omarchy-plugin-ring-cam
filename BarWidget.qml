@@ -1,0 +1,86 @@
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Ui
+
+BarWidget {
+  id: root
+  moduleName: "local.ring-cameras"
+
+  readonly property bool opened: panelLoader.item
+    ? panelLoader.item.opened === true
+    : false
+  readonly property bool popoutSwitchClosing: panelLoader.item
+    ? panelLoader.item.popoutSwitchClosing === true
+    : false
+
+  function open(payloadJson) {
+    if (panelLoader.item) panelLoader.item.open(payloadJson || "{}")
+  }
+
+  function close() {
+    if (panelLoader.item) panelLoader.item.close()
+  }
+
+  function toggle() {
+    if (panelLoader.item) panelLoader.item.toggle()
+  }
+
+  function closeForPopoutSwitch() {
+    if (panelLoader.item) panelLoader.item.closeForPopoutSwitch()
+  }
+
+  function injectPanel() {
+    if (!panelLoader.item) return
+    panelLoader.item.bar = root.bar
+    panelLoader.item.anchorItem = button
+    panelLoader.item.hostWidget = root
+  }
+
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  onBarChanged: injectPanel()
+
+  Loader {
+    id: panelLoader
+    active: true
+    source: Qt.resolvedUrl("Panel.qml")
+    visible: false
+    onLoaded: {
+      root.injectPanel()
+      Qt.callLater(root.injectPanel)
+    }
+  }
+
+  BarIconButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: "\uf030"
+    slotSize: Style.bar.statusSlot
+    tooltipText: panelLoader.item
+      ? panelLoader.item.barTooltip
+      : "Ring Cameras"
+
+    onPressed: function(buttonCode) {
+      if (buttonCode === Qt.LeftButton) root.toggle()
+      else if (buttonCode === Qt.MiddleButton && panelLoader.item)
+        panelLoader.item.openAllLive()
+      else if (buttonCode === Qt.RightButton && panelLoader.item)
+        panelLoader.item.reloadState()
+    }
+
+    Rectangle {
+      visible: panelLoader.item && panelLoader.item.hasRecentEvent
+      width: Style.space(6)
+      height: width
+      radius: width / 2
+      color: Color.accent
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.rightMargin: Style.space(3)
+      anchors.topMargin: Style.space(3)
+    }
+  }
+}

@@ -1,0 +1,1140 @@
+import QtQuick
+import QtMultimedia
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Ui
+
+Panel {
+  id: root
+  moduleName: "local.ring-cameras"
+  manageIpc: false
+
+  property var anchorItem: null
+  property var hostWidget: null
+  readonly property var barIdentity: hostWidget || root
+  readonly property string statePath: Quickshell.env("HOME") + "/.local/state/omarchy-ring/state.json"
+  readonly property string authHelperPath: Quickshell.env("HOME") + "/.local/lib/omarchy-ring/auth-helper.mjs"
+  property var bridgeState: ({ connected: false, cameras: [], lastEvent: null })
+  property string selectedCameraId: ""
+  property string parseError: ""
+  property int revision: 0
+  property bool authKnown: false
+  property bool authenticated: false
+  property bool authBusy: false
+  property string authStage: "idle"
+  property string authMessage: ""
+  property string authRequestPhase: "account"
+  property string pendingAuthMessage: ""
+  property string authDiagnostic: ""
+  property bool passwordVisible: false
+  property bool liveActive: false
+  property bool liveLoading: false
+  property string liveError: ""
+  property bool offlineBlocked: false
+  property bool eventActive: false
+  property bool eventLoading: false
+  property string eventError: ""
+  property bool eventsOpen: false
+  property string selectedEventSelector: ""
+  property string pendingEventSelector: ""
+  property string pendingEventId: ""
+  property bool embiggenPending: false
+  readonly property color contentForeground: bar ? bar.foreground : Color.foreground
+  readonly property color contentUrgent: bar ? bar.urgent : Color.urgent
+  readonly property color contentSurface: Util.alpha(contentForeground, 0.08)
+
+  readonly property var cameras: bridgeState && bridgeState.cameras
+    ? bridgeState.cameras : []
+  readonly property var selectedCamera: cameraById(selectedCameraId)
+  readonly property var selectedEvents: selectedCamera && selectedCamera.recentEvents
+    ? selectedCamera.recentEvents : []
+  readonly property bool selectedCameraOffline: selectedCamera
+    && selectedCamera.online === false
+  readonly property bool bridgeConnected: bridgeState && bridgeState.connected === true
+  readonly property bool showAuthForm: authStage !== "idle"
+    || (authKnown && !authenticated && cameras.length === 0)
+  readonly property bool hasRecentEvent: {
+    if (!bridgeState || !bridgeState.lastEvent || !bridgeState.lastEvent.at) return false
+    var age = Date.now() - Date.parse(bridgeState.lastEvent.at)
+    return age >= 0 && age < 60000
+  }
+  readonly property string barTooltip: {
+    if (parseError !== "") return "Ring Cameras — state error"
+    if (!bridgeConnected) return "Ring Cameras — bridge offline"
+    if (cameras.length === 1) return "Ring Cameras — 1 camera"
+    return "Ring Cameras — " + cameras.length + " cameras"
+  }
+
+  onOpenedChanged: {
+    if (!opened && !embiggenPending) stopPlayback()
+  }
+
+  function cameraById(id) {
+    for (var i = 0; i < cameras.length; i++)
+      if (String(cameras[i].id) === String(id)) return cameras[i]
+    return cameras.length > 0 ? cameras[0] : null
+  }
+
+  function selectCamera(id) {
+    var nextId = String(id || "")
+    if (nextId === selectedCameraId) {
+      eventsOpen = false
+      if (!liveActive || liveError !== "") openSelectedLive()
+      return
+    }
+    stopPlayback()
+    selectedCameraId = nextId
+    eventsOpen = false
+    selectedEventSelector = ""
+    Qt.callLater(function() {
+      if (root.selectedCameraId === nextId) root.openSelectedLive()
+    })
+  }
+
+  function applyState(raw) {
+    try {
+      var parsed = JSON.parse(String(raw || "{}"))
+      bridgeState = parsed && typeof parsed === "object"
+        ? parsed : ({ connected: false, cameras: [], lastEvent: null })
+      parseError = ""
+      revision += 1
+      if (!cameraById(selectedCameraId) && cameras.length > 0)
+        selectedCameraId = String(cameras[0].id)
+      if (opened && selectedCamera) Qt.callLater(function() {
+        if (root.pendingEventId !== "") {
+          var eventId = root.pendingEventId
+          root.pendingEventId = ""
+          root.eventsOpen = true
+          root.openEventById(eventId)
+        } else if (root.pendingEventSelector !== "") {
+          var selector = root.pendingEventSelector
+          root.pendingEventSelector = ""
+          root.eventsOpen = true
+          root.openSelectedEvent(selector)
+        } else if (root.selectedCameraOffline && !root.eventActive) {
+          root.stopPlayback()
+          root.offlineBlocked = true
+          root.liveError = String(root.selectedCamera.name) + " is offline."
+        } else if (root.offlineBlocked && root.selectedCamera.online === true) {
+          root.offlineBlocked = false
+          root.liveError = ""
+          root.openSelectedLive()
+        } else if (!root.liveActive && !root.eventActive && root.liveError === "") {
+          root.openSelectedLive()
+        }
+      })
+    } catch (error) {
+      parseError = String(error)
+    }
+  }
+
+  function reloadState() {
+    stateFile.reload()
+  }
+
+  function checkAuthentication() {
+    if (!authStatusProcess.running) authStatusProcess.running = true
+  }
+
+  function beginAuthentication() {
+    stopPlayback()
+    if (authProcess.running) authProcess.running = false
+    authTimeout.stop()
+    authBusy = false
+    passwordVisible = false
+    authStage = "account"
+    authMessage = authenticated
+      ? "Sign in again to replace the saved Ring connection."
+      : "Sign in with the account that owns these cameras."
+    authDiagnostic = ""
+    codeField.text = ""
+    Qt.callLater(function() { emailField.forceActiveFocus() })
+  }
+
+  function cancelAuthentication() {
+    authTimeout.stop()
+    authBusy = false
+    passwordVisible = false
+    authStage = "idle"
+    authMessage = ""
+    pendingAuthMessage = ""
+    passwordField.text = ""
+    codeField.text = ""
+    if (authProcess.running) authProcess.running = false
+  }
+
+  function sendAuthRequest(request, phase) {
+    authRequestPhase = phase
+    authBusy = true
+    authDiagnostic = ""
+    authTimeout.restart()
+    var message = JSON.stringify(request)
+    if (authProcess.running) {
+      authProcess.write(message + "\n")
+    } else {
+      pendingAuthMessage = message
+      authProcess.running = true
+    }
+  }
+
+  function submitAccount() {
+    var email = String(emailField.text || "").trim()
+    var password = String(passwordField.text || "")
+    passwordVisible = false
+    if (email === "" || password === "") {
+      authMessage = "Enter both your Ring email address and password."
+      return
+    }
+    authStage = "account"
+    authMessage = "Checking your Ring account…"
+    sendAuthRequest({ action: "account", email: email, password: password }, "account")
+    passwordField.text = ""
+  }
+
+  function submitCode() {
+    var code = String(codeField.text || "").trim()
+    passwordVisible = false
+    if (code === "") {
+      authMessage = "Enter the verification code from Ring."
+      return
+    }
+    authMessage = "Verifying the code…"
+    sendAuthRequest({ action: "code", code: code }, "code")
+    codeField.text = ""
+  }
+
+  function handleAuthMessage(line) {
+    var message
+    try { message = JSON.parse(String(line || "{}")) }
+    catch (error) {
+      authDiagnostic = "The authentication helper returned an unreadable response."
+      return
+    }
+
+    if (message.type === "status") {
+      authKnown = true
+      authenticated = message.authenticated === true
+      if (message.error) authDiagnostic = String(message.error)
+      return
+    }
+    if (message.type === "ready") return
+    if (message.type === "checking") {
+      authBusy = true
+      authMessage = String(message.message || "Contacting Ring…")
+      return
+    }
+
+    authTimeout.stop()
+    authBusy = false
+    if (message.type === "needs2fa") {
+      authStage = "code"
+      authMessage = String(message.message || "Enter the verification code sent by Ring.")
+      Qt.callLater(function() { codeField.forceActiveFocus() })
+    } else if (message.type === "error") {
+      authStage = message.phase === "code" ? "code" : "account"
+      authMessage = String(message.message || "Ring sign-in failed. Please try again.")
+      Qt.callLater(function() {
+        if (root.authStage === "code") codeField.forceActiveFocus()
+        else passwordField.forceActiveFocus()
+      })
+    } else if (message.type === "fatal") {
+      authStage = "account"
+      authMessage = String(message.message || "The Ring authentication helper could not start.")
+    } else if (message.type === "success") {
+      authenticated = true
+      authKnown = true
+      authStage = "success"
+      authMessage = String(message.message || "Ring is connected.")
+      successTimer.restart()
+      reloadState()
+    }
+  }
+
+  function open(payloadJson) {
+    var payload = ({})
+    try { payload = JSON.parse(String(payloadJson || "{}")) } catch (error) {}
+    if (payload.cameraId) selectCamera(payload.cameraId)
+    pendingEventSelector = String(payload.eventSelector || "")
+    pendingEventId = String(payload.eventId || "")
+    eventsOpen = pendingEventSelector !== "" || pendingEventId !== ""
+    reloadState()
+    checkAuthentication()
+    root.controller.show()
+    if (payload.authenticate) beginAuthentication()
+    else Qt.callLater(function() {
+      if (!root.selectedCamera) return
+      if (root.pendingEventId !== "") {
+        var eventId = root.pendingEventId
+        root.pendingEventId = ""
+        root.openEventById(eventId)
+      } else if (root.pendingEventSelector !== "") {
+        var selector = root.pendingEventSelector
+        root.pendingEventSelector = ""
+        root.openSelectedEvent(selector)
+      } else if (!root.liveActive && !root.eventActive) {
+        root.openSelectedLive()
+      }
+    })
+  }
+
+  function close() {
+    stopPlayback()
+    root.controller.hide()
+  }
+
+  function toggle() {
+    if (root.opened) root.close()
+    else root.open("{}")
+  }
+
+  function switchPanel(direction) {
+    if (root.bar && typeof root.bar.switchPanelFrom === "function")
+      return root.bar.switchPanelFrom(root.barIdentity, direction)
+    return false
+  }
+
+  function openSelectedLive() {
+    if (!selectedCamera) return
+    stopPlayback()
+    if (selectedCamera.online === false) {
+      offlineBlocked = true
+      liveError = String(selectedCamera.name) + " is offline."
+      return
+    }
+    liveActive = true
+    liveLoading = true
+    liveVideo.source = String(selectedCamera.streamUrl || "")
+    if (liveVideo.source === "") {
+      liveLoading = false
+      liveError = "No live stream URL is available for this camera."
+      return
+    }
+    playbackStartTimeout.restart()
+    liveVideo.play()
+  }
+
+  function stopLive() {
+    if (!liveActive) return
+    playbackStartTimeout.stop()
+    liveActive = false
+    liveLoading = false
+    liveError = ""
+    liveVideo.stop()
+    liveVideo.source = ""
+  }
+
+  function stopEvent() {
+    if (!eventActive) return
+    playbackStartTimeout.stop()
+    if (eventSelectProcess.running) eventSelectProcess.running = false
+    eventActive = false
+    eventLoading = false
+    eventError = ""
+    liveVideo.stop()
+    liveVideo.source = ""
+  }
+
+  function stopPlayback() {
+    playbackStartTimeout.stop()
+    if (eventSelectProcess.running) eventSelectProcess.running = false
+    liveActive = false
+    liveLoading = false
+    liveError = ""
+    offlineBlocked = false
+    eventActive = false
+    eventLoading = false
+    eventError = ""
+    liveVideo.stop()
+    liveVideo.source = ""
+  }
+
+  function openSelectedEvent(selector) {
+    if (!selectedCamera || String(selector || "") === "") return
+    stopPlayback()
+    selectedEventSelector = String(selector)
+    eventActive = true
+    eventLoading = true
+    eventSelectProcess.command = ["omarchy-ring", "select-event",
+      String(selectedCamera.id), selectedEventSelector]
+    eventSelectProcess.running = true
+  }
+
+  function openEventById(eventId) {
+    for (var i = 0; i < selectedEvents.length; i++) {
+      if (String(selectedEvents[i].id) === String(eventId)) {
+        openSelectedEvent(selectedEvents[i].selector)
+        return
+      }
+    }
+    eventActive = true
+    eventLoading = false
+    eventError = "This event is no longer in Ring's recent-event history."
+  }
+
+  function startSelectedEventStream() {
+    if (!eventActive || !selectedCamera) return
+    liveVideo.source = String(selectedCamera.eventStreamUrl || "")
+    if (liveVideo.source === "") {
+      eventLoading = false
+      eventError = "No recorded-event stream is available for this camera."
+      return
+    }
+    playbackStartTimeout.restart()
+    liveVideo.play()
+  }
+
+  function toggleEvents() {
+    eventsOpen = !eventsOpen
+  }
+
+  function embiggenSelectedLive() {
+    if (!selectedCamera || embiggenPending) return
+    var cameraId = String(selectedCamera.id)
+    embiggenPending = liveActive
+    viewProcess.command = ["omarchy-ring", "view", cameraId]
+    viewProcess.running = true
+    if (embiggenPending) embiggenHandoff.restart()
+    else root.controller.hide()
+  }
+
+  function openAllLive() {
+    if (cameras.length === 0) return
+    stopLive()
+    root.controller.hide()
+    viewProcess.command = ["omarchy-ring", "view-all"]
+    viewProcess.running = true
+  }
+
+  function liveStatusText() {
+    if (liveError !== "") return liveError
+    if (liveLoading) return "Starting live video…"
+    return "Live video stopped."
+  }
+
+  function playbackStatusText() {
+    if (eventActive) {
+      if (eventError !== "") return eventError
+      if (eventLoading) return "Loading recorded event…"
+      return "Recorded event finished. Choose another event or return to live."
+    }
+    return liveStatusText()
+  }
+
+  function openSettings() {
+    settingsProcess.command = ["omarchy-ring", "configure"]
+    settingsProcess.running = true
+  }
+
+  function snapshotUrl(camera) {
+    if (!camera || !camera.snapshotPath) return ""
+    return "file://" + encodeURI(String(camera.snapshotPath)) + "?v=" + revision
+  }
+
+  function eventSnapshotUrl(event) {
+    if (!event || !event.snapshotPath) return ""
+    return "file://" + encodeURI(String(event.snapshotPath)) + "?v=" + revision
+  }
+
+  function eventBySelector(selector) {
+    for (var i = 0; i < selectedEvents.length; i++)
+      if (String(selectedEvents[i].selector) === String(selector)) return selectedEvents[i]
+    return null
+  }
+
+  function eventTitle(event) {
+    if (!event) return "Recorded event"
+    return event.type === "ding" ? "Doorbell" : "Motion"
+  }
+
+  function eventTime(event) {
+    if (!event || !event.at) return ""
+    var when = new Date(event.at)
+    if (isNaN(when.getTime())) return ""
+    return Qt.formatDateTime(when, "MMM d · h:mm AP")
+  }
+
+  function eventLabel(camera) {
+    if (!camera || !camera.lastEvent) return "No recent event"
+    var label = camera.lastEvent.type === "ding" ? "Doorbell" : "Motion"
+    var when = camera.lastEvent.at ? new Date(camera.lastEvent.at) : null
+    if (when && !isNaN(when.getTime())) label += " · " + Qt.formatTime(when, "h:mm AP")
+    return label
+  }
+
+  FileView {
+    id: stateFile
+    path: root.statePath
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.applyState(text())
+    onLoadFailed: root.parseError = "Waiting for the Ring bridge"
+  }
+
+  Timer {
+    interval: 2500
+    repeat: true
+    running: true
+    triggeredOnStart: true
+    onTriggered: root.reloadState()
+  }
+
+  Timer {
+    id: playbackStartTimeout
+    interval: 12000
+    repeat: false
+    onTriggered: {
+      if (root.eventLoading) {
+        root.eventLoading = false
+        root.eventError = "Recorded event playback timed out."
+      } else if (root.liveLoading) {
+        root.liveLoading = false
+        root.liveError = "Live video did not start within 12 seconds. The camera may be offline."
+      } else {
+        return
+      }
+      liveVideo.stop()
+      liveVideo.source = ""
+    }
+  }
+
+  Timer {
+    id: embiggenHandoff
+    interval: 1500
+    repeat: false
+    onTriggered: {
+      root.stopLive()
+      root.embiggenPending = false
+      root.controller.hide()
+    }
+  }
+
+  Timer {
+    id: authStatusTimer
+    interval: 10000
+    repeat: true
+    running: true
+    triggeredOnStart: true
+    onTriggered: root.checkAuthentication()
+  }
+
+  Timer {
+    id: authTimeout
+    interval: 45000
+    repeat: false
+    onTriggered: {
+      if (authProcess.running) authProcess.running = false
+      root.authBusy = false
+      root.authStage = "account"
+      root.authMessage = "Ring did not respond in time. Check your connection and try signing in again."
+    }
+  }
+
+  Timer {
+    id: successTimer
+    interval: 2500
+    repeat: false
+    onTriggered: root.authStage = "idle"
+  }
+
+  Process { id: viewProcess; running: false }
+  Process { id: settingsProcess; running: false }
+
+  Process {
+    id: eventSelectProcess
+    running: false
+    onExited: function(exitCode) {
+      if (!root.eventActive) return
+      if (exitCode === 0) root.startSelectedEventStream()
+      else {
+        root.eventLoading = false
+        root.eventError = "This recorded event could not be selected."
+      }
+    }
+  }
+
+  Process {
+    id: authStatusProcess
+    command: ["/usr/bin/node", root.authHelperPath, "status"]
+    running: false
+    stdout: SplitParser { onRead: function(line) { root.handleAuthMessage(line) } }
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && !root.authKnown) {
+        root.authKnown = true
+        root.authenticated = false
+      }
+    }
+  }
+
+  Process {
+    id: authProcess
+    command: ["/usr/bin/node", root.authHelperPath]
+    running: false
+    stdinEnabled: true
+    stdout: SplitParser { onRead: function(line) { root.handleAuthMessage(line) } }
+    stderr: SplitParser {
+      onRead: function(line) {
+        var cleaned = String(line || "").replace(/[\r\n\t]+/g, " ").trim()
+        if (cleaned !== "") root.authDiagnostic = cleaned.slice(0, 600)
+      }
+    }
+    onStarted: {
+      if (root.pendingAuthMessage !== "") {
+        write(root.pendingAuthMessage + "\n")
+        root.pendingAuthMessage = ""
+      }
+    }
+    onExited: function(exitCode) {
+      if (root.authStage === "idle" || root.authStage === "success") return
+      if (root.authBusy) {
+        root.authTimeout.stop()
+        root.authBusy = false
+        root.authStage = "account"
+        root.authMessage = root.authDiagnostic !== ""
+          ? root.authDiagnostic
+          : "The authentication helper stopped unexpectedly. Please try again."
+      }
+    }
+  }
+
+  KeyboardPanel {
+    id: panel
+    anchorItem: root.anchorItem
+    owner: root.hostWidget || root
+    bar: root.bar
+    open: root.opened
+    focusTarget: keyCatcher
+    contentWidth: panel.fittedContentWidth(Style.space(720))
+    contentHeight: panel.fittedContentHeight(content.implicitHeight, Style.space(600))
+
+    PanelKeyCatcher {
+      id: keyCatcher
+      anchors.fill: parent
+      onCloseRequested: root.close()
+      onTabRequested: function(direction) { root.switchPanel(direction) }
+
+      Column {
+        id: content
+        width: parent.width
+        spacing: Style.space(10)
+
+        Row {
+          width: parent.width
+          spacing: Style.space(8)
+
+          Text {
+            width: parent.width - headerActions.width - parent.spacing
+            text: "RING CAMERAS"
+            color: root.bar ? root.bar.foreground : Color.foreground
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.subtitle
+            font.bold: true
+          }
+
+          Row {
+            id: headerActions
+            spacing: Style.space(6)
+
+            ActionButton {
+              label: "Refresh"
+              onTriggered: root.reloadState()
+            }
+
+            ActionButton {
+              label: root.authenticated ? "Reconnect" : "Sign in"
+              onTriggered: root.beginAuthentication()
+            }
+
+            ActionButton {
+              label: "Settings"
+              onTriggered: root.openSettings()
+            }
+
+            ActionButton {
+              label: "Embiggen all"
+              outlined: true
+              enabled: root.cameras.length > 0
+              onTriggered: root.openAllLive()
+            }
+          }
+        }
+
+        Rectangle {
+          id: authCard
+          visible: root.showAuthForm
+          width: parent.width
+          height: visible ? authContent.implicitHeight + Style.space(24) : 0
+          radius: 0
+          color: root.contentSurface
+
+          Column {
+            id: authContent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Style.space(12)
+            spacing: Style.space(8)
+
+            Text {
+              width: parent.width
+              text: root.authStage === "code"
+                ? "VERIFY YOUR RING ACCOUNT"
+                : (root.authStage === "success" ? "RING CONNECTED" : "CONNECT RING")
+              color: root.contentForeground
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.subtitle
+              font.bold: true
+            }
+
+            Text {
+              width: parent.width
+              visible: root.authStage !== "success"
+              text: root.authStage === "code"
+                ? "Enter the one-time code requested by Ring."
+                : "Your password and verification code are sent directly to Ring and are never saved by this plugin."
+              color: root.contentForeground
+              opacity: 0.72
+              wrapMode: Text.Wrap
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            TextField {
+              id: emailField
+              visible: root.authStage !== "code" && root.authStage !== "success"
+              width: parent.width
+              enabled: !root.authBusy
+              placeholderText: "Ring email address"
+              foreground: root.contentForeground
+              onAccepted: passwordField.forceActiveFocus()
+            }
+
+            Row {
+              visible: root.authStage !== "code" && root.authStage !== "success"
+              width: parent.width
+              spacing: Style.space(6)
+
+              TextField {
+                id: passwordField
+                width: parent.width - passwordVisibilityButton.width - parent.spacing
+                enabled: !root.authBusy
+                password: !root.passwordVisible
+                placeholderText: "Ring password"
+                foreground: root.contentForeground
+                onAccepted: root.submitAccount()
+              }
+
+              ActionButton {
+                id: passwordVisibilityButton
+                label: root.passwordVisible ? "Hide" : "Show"
+                enabled: !root.authBusy
+                onTriggered: root.passwordVisible = !root.passwordVisible
+              }
+            }
+
+            TextField {
+              id: codeField
+              visible: root.authStage === "code"
+              width: parent.width
+              enabled: !root.authBusy
+              placeholderText: "Verification code"
+              foreground: root.contentForeground
+              onAccepted: root.submitCode()
+            }
+
+            Text {
+              width: parent.width
+              visible: root.authMessage !== ""
+              text: root.authMessage
+              color: root.authStage === "success" ? Color.accent : root.contentForeground
+              wrapMode: Text.Wrap
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            Row {
+              spacing: Style.space(6)
+              visible: root.authStage !== "success"
+
+              ActionButton {
+                label: root.authBusy
+                  ? "Please wait…"
+                  : (root.authStage === "code" ? "Verify" : "Sign in")
+                enabled: !root.authBusy
+                onTriggered: {
+                  if (root.authStage === "code") root.submitCode()
+                  else root.submitAccount()
+                }
+              }
+
+              ActionButton {
+                label: "Cancel"
+                enabled: !root.authBusy
+                onTriggered: root.cancelAuthentication()
+              }
+            }
+          }
+        }
+
+        Rectangle {
+          id: cameraRail
+          visible: !root.showAuthForm
+          width: parent.width
+          height: visible ? Style.space(42) : 0
+          radius: 0
+          color: root.contentSurface
+
+          Row {
+            id: cameraTabs
+            anchors.left: parent.left
+            anchors.leftMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(6)
+
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              text: "CAMERAS"
+              color: root.contentForeground
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
+
+            Repeater {
+              model: root.cameras
+
+              Rectangle {
+                required property var modelData
+                readonly property bool selected: String(modelData.id) === root.selectedCameraId
+                width: Math.max(Style.space(82), cameraName.implicitWidth + Style.space(18))
+                height: Style.space(30)
+                radius: 0
+                color: selected ? Color.accent : "transparent"
+                border.width: selected ? 0 : 1
+                border.color: Color.accent
+
+                Text {
+                  id: cameraName
+                  anchors.centerIn: parent
+                  text: String(parent.modelData.name)
+                    + (parent.modelData.online === false ? " · OFFLINE" : "")
+                  color: parent.selected ? Color.background : root.contentForeground
+                  opacity: parent.modelData.online === false ? 0.62 : 1
+                  font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.selectCamera(parent.modelData.id)
+                }
+              }
+            }
+          }
+
+          Text {
+            anchors.left: cameraTabs.right
+            anchors.leftMargin: Style.space(10)
+            anchors.right: cameraActions.left
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.eventActive
+              ? ("EVENT · " + root.selectedEventSelector)
+              : (root.selectedCameraOffline
+                ? "OFFLINE"
+                : (root.liveError !== ""
+                  ? "LIVE UNAVAILABLE"
+                  : (root.liveLoading ? "STARTING LIVE…" : (root.liveActive ? "● LIVE" : "STATUS UNKNOWN"))))
+            color: root.selectedCameraOffline || root.liveError !== ""
+              ? root.contentUrgent
+              : (root.eventActive ? root.contentForeground : Color.accent)
+            opacity: root.eventActive ? 0.72 : 1
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.body
+            font.bold: true
+            elide: Text.ElideRight
+          }
+
+          Row {
+            id: cameraActions
+            anchors.right: parent.right
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(6)
+
+            ActionButton {
+              visible: root.eventActive
+              label: "Back to live"
+              onTriggered: root.openSelectedLive()
+            }
+
+            ActionButton {
+              label: "Events " + root.selectedEvents.length
+              outlined: root.eventsOpen
+              enabled: !!root.selectedCamera
+              onTriggered: root.toggleEvents()
+            }
+
+            ActionButton {
+              label: root.embiggenPending ? "Opening…" : "Embiggen"
+              enabled: !!root.selectedCamera && root.liveActive && !root.liveLoading
+                && root.liveError === "" && !root.embiggenPending
+              onTriggered: root.embiggenSelectedLive()
+            }
+          }
+        }
+
+        Row {
+          id: viewerArea
+          visible: !root.showAuthForm
+          width: parent.width
+          height: visible ? Style.space(330) : 0
+          spacing: root.eventsOpen ? Style.space(8) : 0
+
+          Rectangle {
+            id: videoFrame
+            width: parent.width - eventsPanel.width - parent.spacing
+            height: parent.height
+            radius: 0
+            color: root.contentSurface
+            clip: true
+
+            Image {
+              id: previewImage
+              anchors.fill: parent
+              source: root.eventActive
+                ? root.eventSnapshotUrl(root.eventBySelector(root.selectedEventSelector))
+                : root.snapshotUrl(root.selectedCamera)
+              fillMode: Image.PreserveAspectCrop
+              asynchronous: true
+              cache: false
+              visible: status === Image.Ready && !liveVideo.hasVideo
+            }
+
+            Video {
+              id: liveVideo
+              anchors.fill: parent
+              visible: root.liveActive || root.eventActive
+              autoPlay: false
+              muted: true
+              fillMode: VideoOutput.PreserveAspectCrop
+              onPlaying: {
+                playbackStartTimeout.stop()
+                if (root.eventActive) {
+                  root.eventLoading = false
+                  root.eventError = ""
+                } else {
+                  root.liveLoading = false
+                  root.liveError = ""
+                }
+              }
+              onErrorOccurred: function(error, errorString) {
+                playbackStartTimeout.stop()
+                if (root.eventActive) {
+                  root.eventLoading = false
+                  root.eventError = String(errorString || "Recorded event is unavailable.")
+                } else {
+                  root.liveLoading = false
+                  root.liveError = String(errorString || "Live video is unavailable.")
+                }
+              }
+            }
+
+            Text {
+              anchors.centerIn: parent
+              visible: root.liveActive || root.eventActive
+                ? (root.liveLoading || root.eventLoading || root.liveError !== ""
+                  || root.eventError !== "" || !liveVideo.hasVideo)
+                : (root.selectedCameraOffline || root.liveError !== ""
+                  || !root.selectedCamera || previewImage.status !== Image.Ready)
+              text: root.liveActive || root.eventActive
+                ? root.playbackStatusText()
+                : (root.selectedCameraOffline
+                  ? String(root.selectedCamera.name) + " is offline."
+                  : (root.liveError !== ""
+                    ? root.liveError
+                    : (root.selectedCamera ? "Starting live video…" : "No cameras discovered")))
+              color: root.contentForeground
+              opacity: 0.72
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.body
+              wrapMode: Text.Wrap
+              horizontalAlignment: Text.AlignHCenter
+              width: parent.width - Style.space(32)
+            }
+          }
+
+          Rectangle {
+            id: eventsPanel
+            visible: root.eventsOpen
+            width: visible ? Math.min(Style.space(238), viewerArea.width * 0.38) : 0
+            height: parent.height
+            radius: 0
+            color: root.contentSurface
+            border.width: 1
+            border.color: Color.accent
+
+            Row {
+              id: eventsHeader
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.margins: Style.space(8)
+              spacing: Style.space(6)
+
+              Text {
+                width: parent.width - closeEvents.width - parent.spacing
+                anchors.verticalCenter: parent.verticalCenter
+                text: "RECENT EVENTS"
+                color: root.contentForeground
+                font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+
+              ActionButton {
+                id: closeEvents
+                label: "Close"
+                outlined: true
+                onTriggered: root.eventsOpen = false
+              }
+            }
+
+            Text {
+              anchors.centerIn: parent
+              visible: root.selectedEvents.length === 0
+              width: parent.width - Style.space(24)
+              text: "No recent events yet"
+              color: root.contentForeground
+              opacity: 0.65
+              horizontalAlignment: Text.AlignHCenter
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            Flickable {
+              visible: root.selectedEvents.length > 0
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: eventsHeader.bottom
+              anchors.bottom: parent.bottom
+              anchors.margins: Style.space(8)
+              clip: true
+              contentHeight: eventList.implicitHeight
+
+              Column {
+                id: eventList
+                width: parent.width
+                spacing: Style.space(6)
+
+                Repeater {
+                  model: root.selectedEvents
+
+                  Rectangle {
+                    required property var modelData
+                    readonly property bool selected: String(modelData.selector) === root.selectedEventSelector
+                    width: eventList.width
+                    height: Style.space(76)
+                    radius: 0
+                    color: selected ? Util.alpha(Color.accent, 0.12) : "transparent"
+                    border.width: 1
+                    border.color: selected ? Color.accent : Util.alpha(root.contentForeground, 0.22)
+
+                    Image {
+                      id: eventThumbnail
+                      anchors.left: parent.left
+                      anchors.top: parent.top
+                      anchors.bottom: parent.bottom
+                      anchors.margins: Style.space(5)
+                      width: Style.space(70)
+                      source: root.eventSnapshotUrl(parent.modelData)
+                      fillMode: Image.PreserveAspectCrop
+                      asynchronous: true
+                      cache: false
+                    }
+
+                    Column {
+                      anchors.left: eventThumbnail.right
+                      anchors.leftMargin: Style.space(7)
+                      anchors.right: parent.right
+                      anchors.rightMargin: Style.space(5)
+                      anchors.top: parent.top
+                      anchors.topMargin: Style.space(7)
+                      spacing: Style.space(3)
+
+                      Text {
+                        width: parent.width
+                        text: root.eventTitle(modelData)
+                        color: root.contentForeground
+                        font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                        font.pixelSize: Style.font.body
+                        font.bold: true
+                      }
+
+                      Text {
+                        width: parent.width
+                        text: root.eventTime(modelData)
+                        color: Color.accent
+                        font.family: root.bar ? root.bar.fontFamily : Style.font.family
+                        font.pixelSize: Style.font.body
+                        opacity: 0.78
+                        elide: Text.ElideRight
+                      }
+
+                      ActionButton {
+                        label: selected ? "Playing" : "View event"
+                        outlined: selected
+                        enabled: !selected
+                        onTriggered: root.openSelectedEvent(modelData.selector)
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  component ActionButton: Rectangle {
+    id: action
+    property string label: ""
+    property bool enabled: true
+    property bool outlined: false
+    signal triggered()
+
+    width: actionText.implicitWidth + Style.space(18)
+    height: Style.space(30)
+    radius: 0
+    color: enabled
+      ? (outlined ? "transparent" : Color.accent)
+      : root.contentSurface
+    border.width: outlined ? 1 : 0
+    border.color: Color.accent
+    opacity: enabled ? 1 : 0.45
+
+    Text {
+      id: actionText
+      anchors.centerIn: parent
+      text: action.label
+      color: action.enabled
+        ? (action.outlined ? root.contentForeground : Color.background)
+        : Color.foreground
+      font.family: root.bar ? root.bar.fontFamily : Style.font.family
+      font.pixelSize: Style.font.body
+      font.bold: true
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      enabled: action.enabled
+      cursorShape: Qt.PointingHandCursor
+      onClicked: action.triggered()
+    }
+  }
+}
