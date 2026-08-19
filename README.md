@@ -46,7 +46,7 @@ The file and parent service directory are user-owned. The installer sets the tok
 - Select a camera to start its live view inside the panel.
 - Choose **Sound off** on the video to enable audio; closing the panel mutes it again.
 - Cameras reported offline by `ring-mqtt` are labeled before playback; unknown or stale status is protected by a 12-second live-start timeout.
-- Choose **Events** to browse captured event snapshots and the five most recent motion or doorbell recordings exposed by `ring-mqtt`.
+- Choose **Events** to browse the latest motion and doorbell recordings reported by `ring-mqtt`, plus captured snapshots for up to five events of each type observed by the bridge.
 - Choose **View event** to play a recording in the panel, then **Back to live** to return to the camera.
 - Choose **Embiggen** to move the selected live view into `mpv` and close the panel.
 - Choose **Embiggen all**, or middle-click the icon, to open all cameras externally and close the panel.

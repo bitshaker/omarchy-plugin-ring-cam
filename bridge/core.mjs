@@ -54,6 +54,46 @@ export function normalizeInfo(payload) {
   };
 }
 
+export function normalizeEventTimestamp(payload, type) {
+  const attributes = typeof payload === 'string' ? parseJson(payload, null) : payload;
+  if (!attributes || typeof attributes !== 'object') return '';
+
+  const names = type === 'ding'
+    ? ['lastDingTime', 'last_ding_time', 'lastDing', 'last_ding']
+    : (type === 'motion'
+      ? ['lastMotionTime', 'last_motion_time', 'lastMotion', 'last_motion']
+      : []);
+
+  for (const name of names) {
+    const value = attributes[name];
+    if (value === undefined || value === null || value === '' || value === 'none') continue;
+    const numeric = typeof value === 'number' || /^\d+(?:\.\d+)?$/.test(String(value))
+      ? Number(value) : null;
+    const milliseconds = numeric !== null
+      ? (Math.abs(numeric) < 1e12 ? numeric * 1000 : numeric)
+      : Date.parse(String(value));
+    if (Number.isFinite(milliseconds) && milliseconds > 0)
+      return new Date(milliseconds).toISOString();
+  }
+  return '';
+}
+
+export function normalizeEventSelection(payload) {
+  const attributes = typeof payload === 'string' ? parseJson(payload, null) : payload;
+  if (!attributes || typeof attributes !== 'object')
+    return { eventId: '', status: 'unavailable' };
+
+  const eventId = String(attributes.eventId || '');
+  const recordingUrl = String(attributes.recordingUrl || '');
+  const pending = /Transcoding in Progress/i.test(recordingUrl);
+  const unavailable = eventId === '' || eventId === '0'
+    || recordingUrl === '' || /Recording Not Found/i.test(recordingUrl);
+  return {
+    eventId,
+    status: pending ? 'pending' : (unavailable ? 'unavailable' : 'ready')
+  };
+}
+
 export function resolveCameraOnline(healthOnline, integrationOnline) {
   if (integrationOnline === false) return false;
   if (healthOnline === true || healthOnline === false) return healthOnline;
@@ -113,6 +153,20 @@ export function addRecentEvent(events, event, perTypeLimit = 5) {
     .slice(0, perTypeLimit * 2);
 }
 
+export function addHistoricalEvent(events, event, duplicateWindowMs = 5000) {
+  const source = Array.isArray(events) ? events : [];
+  const eventTime = Date.parse(event?.at || '');
+  if (!event || !event.type || !Number.isFinite(eventTime)) return source;
+
+  const latestSameType = source
+    .filter(existing => existing?.type === event.type && Number.isFinite(Date.parse(existing.at || '')))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  if (latestSameType && Date.parse(latestSameType.at) >= eventTime - duplicateWindowMs)
+    return source;
+
+  return addRecentEvent(source, event);
+}
+
 export function discoveryCamera(payload, prefix = 'ring') {
   const data = typeof payload === 'string' ? parseJson(payload, null) : payload;
   if (!data) return null;
@@ -143,6 +197,15 @@ export function publicCamera(camera) {
     eventStreamUrl: camera.eventStreamUrl || '',
     snapshotPath: camera.snapshotPath || '',
     lastEvent: camera.lastEvent || null,
-    recentEvents: Array.isArray(camera.recentEvents) ? camera.recentEvents : []
+    recentEvents: Array.isArray(camera.recentEvents) ? camera.recentEvents : [],
+    eventSelection: camera.eventSelection && typeof camera.eventSelection === 'object'
+      ? {
+          selector: camera.eventSelection.selector || '',
+          eventId: camera.eventSelection.eventId || '',
+          status: camera.eventSelection.status || 'idle',
+          revision: Number(camera.eventSelection.revision || 0),
+          updatedAt: camera.eventSelection.updatedAt || ''
+        }
+      : { selector: '', eventId: '', status: 'idle', revision: 0, updatedAt: '' }
   };
 }

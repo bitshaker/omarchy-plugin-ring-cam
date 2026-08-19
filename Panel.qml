@@ -38,6 +38,11 @@ Panel {
   property string eventError: ""
   property bool eventsOpen: false
   property string selectedEventSelector: ""
+  property string queuedEventSelector: ""
+  property string eventProcessSelector: ""
+  property int eventSelectionBaseline: 0
+  property bool eventStreamStarting: false
+  property string thumbnailProcessSelector: ""
   property string pendingEventSelector: ""
   property string pendingEventId: ""
   property bool embiggenPending: false
@@ -48,6 +53,7 @@ Panel {
   readonly property var cameras: bridgeState && bridgeState.cameras
     ? bridgeState.cameras : []
   readonly property var selectedCamera: cameraById(selectedCameraId)
+    || (cameras.length > 0 ? cameras[0] : null)
   readonly property var selectedEvents: selectedCamera && selectedCamera.recentEvents
     ? selectedCamera.recentEvents : []
   readonly property bool selectedCameraOffline: selectedCamera
@@ -77,7 +83,7 @@ Panel {
   function cameraById(id) {
     for (var i = 0; i < cameras.length; i++)
       if (String(cameras[i].id) === String(id)) return cameras[i]
-    return cameras.length > 0 ? cameras[0] : null
+    return null
   }
 
   function selectCamera(id) {
@@ -103,8 +109,16 @@ Panel {
         ? parsed : ({ connected: false, cameras: [], lastEvent: null })
       parseError = ""
       revision += 1
-      if (!cameraById(selectedCameraId) && cameras.length > 0)
-        selectedCameraId = String(cameras[0].id)
+      if (!cameraById(selectedCameraId) && cameras.length > 0) {
+        var initialCamera = cameras[0]
+        for (var cameraIndex = 0; cameraIndex < cameras.length; cameraIndex++) {
+          if (cameras[cameraIndex].recentEvents && cameras[cameraIndex].recentEvents.length > 0) {
+            initialCamera = cameras[cameraIndex]
+            break
+          }
+        }
+        selectedCameraId = String(initialCamera.id)
+      }
       if (opened && selectedCamera) Qt.callLater(function() {
         if (root.pendingEventId !== "") {
           var eventId = root.pendingEventId
@@ -116,6 +130,8 @@ Panel {
           root.pendingEventSelector = ""
           root.eventsOpen = true
           root.openSelectedEvent(selector)
+        } else if (root.finishConfirmedEventSelection()) {
+          return
         } else if (root.selectedCameraOffline && !root.eventActive) {
           root.stopPlayback()
           root.offlineBlocked = true
@@ -331,9 +347,12 @@ Panel {
   function stopEvent() {
     if (!eventActive) return
     playbackStartTimeout.stop()
-    if (eventSelectProcess.running) eventSelectProcess.running = false
+    eventSelectionTimeout.stop()
+    eventPlaybackDelay.stop()
+    queuedEventSelector = ""
     eventActive = false
     eventLoading = false
+    eventStreamStarting = false
     eventError = ""
     liveVideo.stop()
     liveVideo.source = ""
@@ -341,13 +360,16 @@ Panel {
 
   function stopPlayback() {
     playbackStartTimeout.stop()
-    if (eventSelectProcess.running) eventSelectProcess.running = false
+    eventSelectionTimeout.stop()
+    eventPlaybackDelay.stop()
+    queuedEventSelector = ""
     liveActive = false
     liveLoading = false
     liveError = ""
     offlineBlocked = false
     eventActive = false
     eventLoading = false
+    eventStreamStarting = false
     eventError = ""
     liveVideo.stop()
     liveVideo.source = ""
@@ -355,13 +377,54 @@ Panel {
 
   function openSelectedEvent(selector) {
     if (!selectedCamera || String(selector || "") === "") return
-    stopPlayback()
+    playbackStartTimeout.stop()
+    eventSelectionTimeout.restart()
+    eventPlaybackDelay.stop()
+    if (eventThumbnailProcess.running) eventThumbnailProcess.running = false
+    liveActive = false
+    liveLoading = false
+    liveError = ""
+    offlineBlocked = false
+    liveVideo.stop()
+    liveVideo.source = ""
     selectedEventSelector = String(selector)
     eventActive = true
     eventLoading = true
+    eventStreamStarting = false
+    eventError = ""
+    eventsOpen = true
+    if (eventSelectProcess.running) {
+      queuedEventSelector = selectedEventSelector
+      return
+    }
+    beginEventSelection(selectedEventSelector)
+  }
+
+  function beginEventSelection(selector) {
+    if (!eventActive || !selectedCamera || String(selector) !== selectedEventSelector) return
+    var selection = selectedCamera.eventSelection || ({})
+    eventSelectionBaseline = Number(selection.revision || 0)
+    eventProcessSelector = String(selector)
     eventSelectProcess.command = ["omarchy-ring", "select-event",
-      String(selectedCamera.id), selectedEventSelector]
+      String(selectedCamera.id), eventProcessSelector]
     eventSelectProcess.running = true
+  }
+
+  function finishConfirmedEventSelection() {
+    if (!eventActive || !eventLoading || eventStreamStarting || !selectedCamera) return false
+    var selection = selectedCamera.eventSelection || ({})
+    if (String(selection.selector || "") !== selectedEventSelector
+        || Number(selection.revision || 0) <= eventSelectionBaseline) return false
+    if (selection.status === "ready") {
+      eventSelectionTimeout.stop()
+      eventStreamStarting = true
+      eventPlaybackDelay.restart()
+    } else if (selection.status === "unavailable") {
+      eventSelectionTimeout.stop()
+      eventLoading = false
+      eventError = "This recorded event is no longer available from Ring."
+    }
+    return true
   }
 
   function openEventById(eventId) {
@@ -384,8 +447,18 @@ Panel {
       eventError = "No recorded-event stream is available for this camera."
       return
     }
+    eventStreamStarting = true
     playbackStartTimeout.restart()
     liveVideo.play()
+  }
+
+  function captureSelectedEventThumbnail() {
+    var event = eventBySelector(selectedEventSelector)
+    if (!event || !event.snapshotPath || eventThumbnailProcess.running) return
+    thumbnailProcessSelector = selectedEventSelector
+    eventThumbnailProcess.command = ["omarchy-ring", "capture-event-thumbnail",
+      String(selectedCamera.id), String(event.snapshotPath)]
+    eventThumbnailProcess.running = true
   }
 
   function toggleEvents() {
@@ -495,6 +568,7 @@ Panel {
     onTriggered: {
       if (root.eventLoading) {
         root.eventLoading = false
+        root.eventStreamStarting = false
         root.eventError = "Recorded event playback timed out."
       } else if (root.liveLoading) {
         root.liveLoading = false
@@ -505,6 +579,24 @@ Panel {
       liveVideo.stop()
       liveVideo.source = ""
     }
+  }
+
+  Timer {
+    id: eventSelectionTimeout
+    interval: 20000
+    repeat: false
+    onTriggered: {
+      if (!root.eventActive || !root.eventLoading || root.eventStreamStarting) return
+      root.eventLoading = false
+      root.eventError = "Ring did not confirm the selected recording in time."
+    }
+  }
+
+  Timer {
+    id: eventPlaybackDelay
+    interval: 750
+    repeat: false
+    onTriggered: root.startSelectedEventStream()
   }
 
   Timer {
@@ -553,12 +645,29 @@ Panel {
     id: eventSelectProcess
     running: false
     onExited: function(exitCode) {
-      if (!root.eventActive) return
-      if (exitCode === 0) root.startSelectedEventStream()
-      else {
+      var completedSelector = root.eventProcessSelector
+      root.eventProcessSelector = ""
+      if (root.queuedEventSelector !== "") {
+        var nextSelector = root.queuedEventSelector
+        root.queuedEventSelector = ""
+        Qt.callLater(function() { root.beginEventSelection(nextSelector) })
+        return
+      }
+      if (!root.eventActive || completedSelector !== root.selectedEventSelector) return
+      if (exitCode !== 0) {
+        eventSelectionTimeout.stop()
         root.eventLoading = false
         root.eventError = "This recorded event could not be selected."
       }
+    }
+  }
+
+  Process {
+    id: eventThumbnailProcess
+    running: false
+    onExited: function(exitCode) {
+      if (exitCode === 0) root.revision += 1
+      root.thumbnailProcessSelector = ""
     }
   }
 
@@ -954,7 +1063,9 @@ Panel {
                 playbackStartTimeout.stop()
                 if (root.eventActive) {
                   root.eventLoading = false
+                  root.eventStreamStarting = false
                   root.eventError = ""
+                  root.captureSelectedEventThumbnail()
                 } else {
                   root.liveLoading = false
                   root.liveError = ""
@@ -964,6 +1075,7 @@ Panel {
                 playbackStartTimeout.stop()
                 if (root.eventActive) {
                   root.eventLoading = false
+                  root.eventStreamStarting = false
                   root.eventError = String(errorString || "Recorded event is unavailable.")
                 } else {
                   root.liveLoading = false

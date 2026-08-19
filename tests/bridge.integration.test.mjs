@@ -43,6 +43,9 @@ elif [[ $args == *info/state* ]]; then
   printf '%s\\t%s\\n' 'ring/home/camera/cam12345/status' 'online'
   printf '%s\\t%s\\n' 'ring/home/camera/cam12345/info/state' '{"batteryLevel":91,"wirelessNetwork":null,"wirelessSignal":null,"stream_Source":"rtsp://ring-mqtt:8554/cam12345_live"}'
   printf '%s\\t%s\\n' 'ring/home/camera/cam12345/status' 'online'
+  printf '%s\\t%s\\n' 'ring/home/camera/cam12345/event_select/state' 'Motion 1'
+  printf '%s\\t%s\\n' 'ring/home/camera/cam12345/event_select/attributes' '{"eventId":"recording-123","recordingUrl":"https://example.invalid/private-signed-url"}'
+  printf '%s\\t%s\\n' 'ring/home/camera/cam12345/motion/attributes' '{"lastMotion":1767225600,"lastMotionTime":"2026-01-01T00:00:00Z","personDetected":true}'
   sleep 30
 else
   sleep 0.1
@@ -87,7 +90,7 @@ printf '%s\\n' "$*" >>"$NOTIFY_LOG"
   const statePath = join(stateDir, 'omarchy-ring', 'state.json');
   const state = await waitFor(async () => {
     const candidate = JSON.parse(await readFile(statePath, 'utf8'));
-    return candidate.cameras?.[0]?.lastEvent ? candidate : null;
+    return candidate.cameras?.[0]?.recentEvents?.length === 2 ? candidate : null;
   });
   assert.equal(state.connected, true);
   assert.equal(state.cameras[0].id, 'cam12345');
@@ -97,6 +100,13 @@ printf '%s\\n' "$*" >>"$NOTIFY_LOG"
   assert.ok(state.cameras[0].statusUpdatedAt);
   assert.equal(state.cameras[0].lastEvent.type, 'motion');
   assert.equal(state.cameras[0].recentEvents[0].selector, 'Motion 1');
+  assert.equal(state.cameras[0].recentEvents[1].selector, 'Motion 2');
+  assert.equal(state.cameras[0].recentEvents[1].at, '2026-01-01T00:00:00.000Z');
+  assert.equal(state.cameras[0].eventSelection.selector, 'Motion 1');
+  assert.equal(state.cameras[0].eventSelection.eventId, 'recording-123');
+  assert.equal(state.cameras[0].eventSelection.status, 'ready');
+  assert.equal(state.cameras[0].eventSelection.revision, 1);
+  assert.equal(JSON.stringify(state).includes('private-signed-url'), false);
   assert.equal(state.cameras[0].streamUrl, 'rtsp://127.0.0.1:8554/cam12345_live');
   assert.equal(state.cameras[0].eventStreamUrl, 'rtsp://127.0.0.1:8554/cam12345_event');
 

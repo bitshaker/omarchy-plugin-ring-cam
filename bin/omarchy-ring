@@ -8,6 +8,7 @@ state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 config_file="$config_home/omarchy-ring/config.json"
 state_file="$state_home/omarchy-ring/state.json"
+snapshot_dir="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-ring/snapshots"
 ring_mqtt_dir="$data_home/omarchy-ring/ring-mqtt"
 lib_dir="$HOME/.local/lib/omarchy-ring"
 
@@ -23,6 +24,8 @@ Commands:
   view <camera-id>      Open one live camera in mpv
   select-event <camera-id> <event-selector>
                         Select one of Ring's five recent recorded events
+  capture-event-thumbnail <camera-id> <output-path>
+                        Capture one frame from the selected recorded event
   view-all              Open all discovered cameras in mpv
   list                  List discovered cameras
   status                Show service and camera status
@@ -76,7 +79,7 @@ select_event() {
     exit 1
   fi
 
-  local camera location_id mqtt_host mqtt_port mqtt_username mqtt_password topic
+  local camera location_id mqtt_host mqtt_port mqtt_username mqtt_password topic baseline status
   camera=$(camera_json "$camera_id")
   location_id=$(jq -r '.locationId // empty' <<<"$camera")
   if [[ -z $location_id ]]; then
@@ -92,7 +95,57 @@ select_event() {
   local -a args=(-h "$mqtt_host" -p "$mqtt_port" -t "$topic" -m "$selector")
   [[ -n $mqtt_username ]] && args+=(-u "$mqtt_username")
   [[ -n $mqtt_password ]] && args+=(-P "$mqtt_password")
+  baseline=$(jq -r '.eventSelection.revision // 0' <<<"$camera")
   mosquitto_pub "${args[@]}"
+
+  for attempt in {1..150}; do
+    status=$(jq -r --arg id "$camera_id" --arg selector "$selector" --argjson baseline "$baseline" '
+      .cameras[] | select(.id == $id) | .eventSelection
+      | if .selector == $selector and .revision > $baseline then .status else "selecting" end
+    ' "$state_file")
+    case "$status" in
+      ready) return ;;
+      unavailable)
+        echo "Ring recording is unavailable: $selector" >&2
+        exit 1
+        ;;
+    esac
+    sleep 0.1
+  done
+  echo "Timed out waiting for Ring to select: $selector" >&2
+  exit 1
+}
+
+capture_event_thumbnail() {
+  local camera_id=${1:?camera id is required}
+  local target=${2:?thumbnail output path is required}
+  local camera url resolved_dir resolved_target temporary
+  camera=$(camera_json "$camera_id")
+  url=$(jq -r '.eventStreamUrl // empty' <<<"$camera")
+  if [[ -z $url ]]; then
+    echo "No recorded-event stream URL is available for $camera_id" >&2
+    exit 1
+  fi
+
+  resolved_dir=$(realpath -m -- "$snapshot_dir")
+  resolved_target=$(realpath -m -- "$target")
+  if [[ $resolved_target != "$resolved_dir/"* ]]; then
+    echo "Thumbnail path must be inside $resolved_dir" >&2
+    exit 1
+  fi
+  mkdir -p "$resolved_dir"
+  temporary="$resolved_target.tmp.$$"
+  for attempt in 1 2 3; do
+    if ffmpeg -nostdin -hide_banner -loglevel error -rtsp_transport tcp \
+        -i "$url" -frames:v 1 -q:v 3 -f image2 -y "$temporary"; then
+      chmod 600 "$temporary"
+      mv -f -- "$temporary" "$resolved_target"
+      return
+    fi
+    rm -f -- "$temporary"
+    sleep 1
+  done
+  exit 1
 }
 
 view_camera() {
@@ -134,6 +187,9 @@ view)
   ;;
 select-event)
   select_event "${2:-}" "${3:-}"
+  ;;
+capture-event-thumbnail)
+  capture_event_thumbnail "${2:-}" "${3:-}"
   ;;
 view-all)
   require_state

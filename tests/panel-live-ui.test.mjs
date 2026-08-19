@@ -12,6 +12,8 @@ test("selecting a camera starts its live video inside the panel", async () => {
   assert.match(panel, /liveVideo\.source = String\(selectedCamera\.streamUrl \|\| ""\)/);
   assert.match(panel, /liveVideo\.play\(\)/);
   assert.match(panel, /function selectCamera\(id\) \{[\s\S]*?root\.openSelectedLive\(\)/);
+  assert.match(panel, /function cameraById\(id\) \{[\s\S]*?return null/);
+  assert.match(panel, /if \(!cameraById\(selectedCameraId\) && cameras\.length > 0\)[\s\S]*?recentEvents\.length > 0/);
   assert.match(panel, /root\.liveActive \? "● LIVE" : "STATUS UNKNOWN"/);
   assert.doesNotMatch(panel, /"Open live"|"Stop live"/);
 });
@@ -50,6 +52,12 @@ test("events open beside the live view and play through Ring's event stream", as
   assert.match(panel, /eventSelectProcess\.command = \["omarchy-ring", "select-event"/);
   assert.match(panel, /liveVideo\.source = String\(selectedCamera\.eventStreamUrl \|\| ""\)/);
   assert.match(panel, /function openEventById\(eventId\)/);
+  assert.match(panel, /function finishConfirmedEventSelection\(\)/);
+  assert.match(panel, /Number\(selection\.revision \|\| 0\) <= eventSelectionBaseline/);
+  assert.match(panel, /queuedEventSelector = selectedEventSelector/);
+  assert.match(panel, /eventPlaybackDelay\.restart\(\)/);
+  assert.match(panel, /id: eventPlaybackDelay\s*\n\s*interval: 750/);
+  assert.match(panel, /capture-event-thumbnail/);
   assert.match(panel, /label: "Back to live"/);
 });
 

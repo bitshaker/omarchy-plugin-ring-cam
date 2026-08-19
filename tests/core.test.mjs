@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addHistoricalEvent,
   addRecentEvent,
   buildEventStreamUrl,
   buildStreamUrl,
   cleanName,
   discoveryCamera,
+  normalizeEventSelection,
+  normalizeEventTimestamp,
   normalizeInfo,
   parseCameraTopic,
   publicCamera,
@@ -55,6 +58,33 @@ test('uses explicit null connectivity health as an offline proxy', () => {
   assert.equal(normalizeInfo(JSON.stringify({
     wiredNetwork: 'connected'
   })).healthOnline, true);
+});
+
+test('normalizes existing Ring motion and doorbell timestamps', () => {
+  assert.equal(
+    normalizeEventTimestamp('{"lastMotionTime":"2026-08-18T23:51:26Z"}', 'motion'),
+    '2026-08-18T23:51:26.000Z'
+  );
+  assert.equal(
+    normalizeEventTimestamp({ lastDing: 1786840198 }, 'ding'),
+    '2026-08-16T00:29:58.000Z'
+  );
+  assert.equal(normalizeEventTimestamp({ lastMotionTime: 'none', lastMotion: 0 }, 'motion'), '');
+});
+
+test('normalizes event selection without exposing its recording URL', () => {
+  assert.deepEqual(normalizeEventSelection({
+    eventId: 'ring-event-1',
+    recordingUrl: 'https://example.invalid/signed-recording'
+  }), { eventId: 'ring-event-1', status: 'ready' });
+  assert.deepEqual(normalizeEventSelection({
+    eventId: '0',
+    recordingUrl: '<Recording Not Found>'
+  }), { eventId: '0', status: 'unavailable' });
+  assert.deepEqual(normalizeEventSelection({
+    eventId: '0',
+    recordingUrl: '<Transcoding in Progress>'
+  }), { eventId: '0', status: 'pending' });
 });
 
 test('camera health takes precedence over a generic online heartbeat', () => {
@@ -113,6 +143,30 @@ test('keeps the five latest selectors for each Ring event type', () => {
   assert.equal(events.find(event => event.type === 'ding').selector, 'Ding 1');
 });
 
+test('adds missed history without duplicating a freshly observed event', () => {
+  const historical = {
+    id: 'history-motion',
+    type: 'motion',
+    at: '2026-08-18T23:51:26.000Z'
+  };
+  const seeded = addHistoricalEvent([], historical);
+  assert.equal(seeded[0].selector, 'Motion 1');
+
+  const duplicate = addHistoricalEvent(seeded, {
+    id: 'history-motion-duplicate',
+    type: 'motion',
+    at: '2026-08-18T23:51:29.000Z'
+  });
+  assert.equal(duplicate, seeded);
+
+  const missed = addHistoricalEvent(seeded, {
+    id: 'history-motion-new',
+    type: 'motion',
+    at: '2026-08-18T23:52:26.000Z'
+  });
+  assert.deepEqual(missed.map(event => event.selector), ['Motion 1', 'Motion 2']);
+});
+
 test('extracts camera identity from Home Assistant discovery', () => {
   assert.deepEqual(discoveryCamera({
     state_topic: 'ring/location/camera/a1b2c3d4/info/state',
@@ -138,7 +192,8 @@ test('public state excludes internal fields', () => {
     eventStreamUrl: '',
     snapshotPath: '',
     lastEvent: null,
-    recentEvents: []
+    recentEvents: [],
+    eventSelection: { selector: '', eventId: '', status: 'idle', revision: 0, updatedAt: '' }
   });
   assert.equal(cleanName('', 'cam'), 'cam');
 });

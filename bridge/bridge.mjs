@@ -5,11 +5,14 @@ import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import {
+  addHistoricalEvent,
   addRecentEvent,
   buildEventStreamUrl,
   buildStreamUrl,
   cleanName,
   discoveryCamera,
+  normalizeEventSelection,
+  normalizeEventTimestamp,
   normalizeInfo,
   parseCameraTopic,
   parseJson,
@@ -66,7 +69,8 @@ function cameraFor(id, locationId = '') {
       eventStreamUrl: buildEventStreamUrl(id, '', config),
       snapshotPath: join(snapshotDir, `${id}.jpg`),
       lastEvent: null,
-      recentEvents: []
+      recentEvents: [],
+      eventSelection: { selector: '', eventId: '', status: 'idle', revision: 0, updatedAt: '' }
     });
   }
   const camera = cameras.get(id);
@@ -98,6 +102,15 @@ async function loadPreviousState() {
       camera.snapshotPath = saved.snapshotPath || camera.snapshotPath;
       camera.lastEvent = saved.lastEvent || null;
       camera.recentEvents = Array.isArray(saved.recentEvents) ? saved.recentEvents : [];
+      camera.eventSelection = saved.eventSelection && typeof saved.eventSelection === 'object'
+        ? {
+            selector: saved.eventSelection.selector || '',
+            eventId: saved.eventSelection.eventId || '',
+            status: saved.eventSelection.status || 'idle',
+            revision: Number(saved.eventSelection.revision || 0),
+            updatedAt: saved.eventSelection.updatedAt || ''
+          }
+        : camera.eventSelection;
     }
   } catch {}
 }
@@ -232,6 +245,46 @@ async function metadataMessage(topic, payload) {
     const status = String(payload).trim().toLowerCase();
     camera.integrationOnline = status === 'online' ? true : (status === 'offline' ? false : null);
     reconcileAvailability(camera);
+  } else if (/^(ding|motion)\/attributes$/.test(parsed.suffix)) {
+    const type = parsed.suffix.startsWith('ding') ? 'ding' : 'motion';
+    const at = normalizeEventTimestamp(payload, type);
+    if (at) {
+      const eventId = `history-${type}-${Date.parse(at).toString(36)}`;
+      const snapshotPath = join(snapshotDir, `${camera.id}-${eventId}.jpg`);
+      const event = {
+        id: eventId,
+        cameraId: camera.id,
+        cameraName: camera.name,
+        type,
+        at,
+        snapshotPath
+      };
+      camera.recentEvents = addHistoricalEvent(camera.recentEvents, event);
+      const matchingEvent = camera.recentEvents.find(item => item.id === eventId
+        || (item.type === type && Math.abs(Date.parse(item.at || 0) - Date.parse(at)) <= 5000));
+      if (matchingEvent && !matchingEvent.snapshotPath) matchingEvent.snapshotPath = snapshotPath;
+      if (matchingEvent) {
+        try { await stat(matchingEvent.snapshotPath); }
+        catch { captureSnapshot(camera, matchingEvent); }
+      }
+      if (camera.recentEvents.length > 0) {
+        camera.lastEvent = camera.recentEvents[0];
+        if (!lastEvent || Date.parse(camera.lastEvent.at) > Date.parse(lastEvent.at || 0))
+          lastEvent = camera.lastEvent;
+      }
+    }
+  } else if (parsed.suffix === 'event_select/state') {
+    camera.eventSelection.selector = String(payload || '').trim();
+    camera.eventSelection.status = 'selecting';
+  } else if (parsed.suffix === 'event_select/attributes') {
+    const selection = normalizeEventSelection(payload);
+    camera.eventSelection = {
+      selector: camera.eventSelection.selector,
+      eventId: selection.eventId,
+      status: selection.status,
+      revision: camera.eventSelection.revision + 1,
+      updatedAt: new Date().toISOString()
+    };
   }
   await writeState();
 }
@@ -257,7 +310,7 @@ function captureSnapshot(camera, event) {
     const targets = [camera.snapshotPath];
     if (event && event.snapshotPath) targets.push(event.snapshotPath);
     for (const target of targets) {
-      const temporary = `${target}.${process.pid}.tmp`;
+      const temporary = `${target}.${process.pid}.${child.pid}.tmp`;
       await writeFile(temporary, image, { mode: 0o600 });
       await rename(temporary, target);
     }
@@ -343,6 +396,10 @@ async function main() {
   runSubscriber('metadata', [
     `${prefix}/+/camera/+/info/state`,
     `${prefix}/+/camera/+/status`,
+    `${prefix}/+/camera/+/ding/attributes`,
+    `${prefix}/+/camera/+/motion/attributes`,
+    `${prefix}/+/camera/+/event_select/state`,
+    `${prefix}/+/camera/+/event_select/attributes`,
     'homeassistant/#'
   ], false, (topic, payload) => { void metadataMessage(topic, payload); });
 

@@ -21,4 +21,17 @@ test('recorded-event selection publishes to the camera MQTT topic', async () => 
   assert.match(command, /event_select\/command/);
   assert.match(command, /mosquitto_pub "\$\{args\[@\]\}"/);
   assert.match(command, /\^\(Motion\|Ding\|On-demand\)/);
+  assert.match(command, /\.eventSelection\.revision \/\/ 0/);
+  assert.match(command, /\.selector == \$selector and \.revision > \$baseline/);
+});
+
+test('recorded-event thumbnails are constrained to the private snapshot cache', async () => {
+  const command = await readFile(commandPath, 'utf8');
+
+  assert.match(command, /capture_event_thumbnail\(\)/);
+  assert.match(command, /\.eventStreamUrl \/\/ empty/);
+  assert.match(command, /resolved_target != "\$resolved_dir\/"\*/);
+  assert.match(command, /-frames:v 1/);
+  assert.match(command, /for attempt in 1 2 3/);
+  assert.match(command, /capture-event-thumbnail\)/);
 });
