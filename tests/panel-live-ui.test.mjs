@@ -39,7 +39,10 @@ test("closing the panel stops hidden live or event playback", async () => {
   const panel = await readFile(panelPath, "utf8");
 
   assert.match(panel, /function close\(\) \{\s*stopPlayback\(\)/);
+  assert.match(panel, /function close\(\) \{[\s\S]*?resetEventNavigation\(\)/);
   assert.match(panel, /onOpenedChanged: \{[\s\S]*?if \(!opened\) \{[\s\S]*?if \(!embiggenPending\) stopPlayback\(\)/);
+  assert.match(panel, /onOpenedChanged: \{[\s\S]*?if \(!opened\) \{[\s\S]*?resetEventNavigation\(\)/);
+  assert.match(panel, /function resetEventNavigation\(\) \{[\s\S]*?eventsOpen = false[\s\S]*?selectedEventSelector = ""/);
   assert.match(panel, /function stopPlayback\(\) \{[\s\S]*?liveVideo\.stop\(\)[\s\S]*?liveVideo\.source = ""/);
   assert.match(panel, /function beginAuthentication\(\) \{\s*stopPlayback\(\)/);
 });
@@ -50,13 +53,20 @@ test("events open beside the live view and play through Ring's event stream", as
   assert.match(panel, /label: "Events " \+ root\.selectedEvents\.length/);
   assert.match(panel, /id: eventsPanel[\s\S]*?width: visible \? Math\.min/);
   assert.match(panel, /eventSelectProcess\.command = \["omarchy-ring", "select-event"/);
-  assert.match(panel, /liveVideo\.source = String\(selectedCamera\.eventStreamUrl \|\| ""\)/);
+  assert.match(panel, /function beginEventSelection\(selector\)[\s\S]*?eventSelectionTimeout\.restart\(\)/);
+  assert.match(panel, /var streamUrl = String\(selectedCamera\.eventStreamUrl \|\| ""\)/);
+  assert.match(panel, /liveVideo\.source = streamUrl/);
   assert.match(panel, /function openEventById\(eventId\)/);
   assert.match(panel, /function finishConfirmedEventSelection\(\)/);
   assert.match(panel, /Number\(selection\.revision \|\| 0\) <= eventSelectionBaseline/);
   assert.match(panel, /queuedEventSelector = selectedEventSelector/);
   assert.match(panel, /eventPlaybackDelay\.restart\(\)/);
-  assert.match(panel, /id: eventPlaybackDelay\s*\n\s*interval: 750/);
+  assert.match(panel, /id: eventPlaybackDelay\s*\n\s*interval: 1200/);
+  assert.match(panel, /property string eventPlaybackSelector: ""/);
+  assert.match(panel, /eventPlaybackSelector !== root\.selectedEventSelector\) return/);
+  assert.match(panel, /function retryOrFailSelectedEvent\(message\)/);
+  assert.match(panel, /id: eventPlaybackRetry\s*\n\s*interval: 1400/);
+  assert.match(panel, /eventPlaybackAttempt < eventPlaybackMaxAttempts/);
   assert.match(panel, /capture-event-thumbnail/);
   assert.match(panel, /label: "Back to live"/);
 });

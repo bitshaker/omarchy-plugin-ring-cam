@@ -42,6 +42,9 @@ Panel {
   property string eventProcessSelector: ""
   property int eventSelectionBaseline: 0
   property bool eventStreamStarting: false
+  property string eventPlaybackSelector: ""
+  property int eventPlaybackAttempt: 0
+  readonly property int eventPlaybackMaxAttempts: 3
   property string thumbnailProcessSelector: ""
   property string pendingEventSelector: ""
   property string pendingEventId: ""
@@ -77,6 +80,7 @@ Panel {
     if (!opened) {
       soundEnabled = false
       if (!embiggenPending) stopPlayback()
+      resetEventNavigation()
     }
   }
 
@@ -300,6 +304,7 @@ Panel {
 
   function close() {
     stopPlayback()
+    resetEventNavigation()
     root.controller.hide()
   }
 
@@ -349,10 +354,13 @@ Panel {
     playbackStartTimeout.stop()
     eventSelectionTimeout.stop()
     eventPlaybackDelay.stop()
+    eventPlaybackRetry.stop()
     queuedEventSelector = ""
     eventActive = false
     eventLoading = false
     eventStreamStarting = false
+    eventPlaybackSelector = ""
+    eventPlaybackAttempt = 0
     eventError = ""
     liveVideo.stop()
     liveVideo.source = ""
@@ -362,6 +370,7 @@ Panel {
     playbackStartTimeout.stop()
     eventSelectionTimeout.stop()
     eventPlaybackDelay.stop()
+    eventPlaybackRetry.stop()
     queuedEventSelector = ""
     liveActive = false
     liveLoading = false
@@ -370,6 +379,8 @@ Panel {
     eventActive = false
     eventLoading = false
     eventStreamStarting = false
+    eventPlaybackSelector = ""
+    eventPlaybackAttempt = 0
     eventError = ""
     liveVideo.stop()
     liveVideo.source = ""
@@ -378,9 +389,13 @@ Panel {
   function openSelectedEvent(selector) {
     if (!selectedCamera || String(selector || "") === "") return
     playbackStartTimeout.stop()
-    eventSelectionTimeout.restart()
+    eventSelectionTimeout.stop()
     eventPlaybackDelay.stop()
+    eventPlaybackRetry.stop()
     if (eventThumbnailProcess.running) eventThumbnailProcess.running = false
+    eventPlaybackSelector = ""
+    eventPlaybackAttempt = 0
+    eventStreamStarting = false
     liveActive = false
     liveLoading = false
     liveError = ""
@@ -390,7 +405,6 @@ Panel {
     selectedEventSelector = String(selector)
     eventActive = true
     eventLoading = true
-    eventStreamStarting = false
     eventError = ""
     eventsOpen = true
     if (eventSelectProcess.running) {
@@ -405,6 +419,7 @@ Panel {
     var selection = selectedCamera.eventSelection || ({})
     eventSelectionBaseline = Number(selection.revision || 0)
     eventProcessSelector = String(selector)
+    eventSelectionTimeout.restart()
     eventSelectProcess.command = ["omarchy-ring", "select-event",
       String(selectedCamera.id), eventProcessSelector]
     eventSelectProcess.running = true
@@ -441,15 +456,48 @@ Panel {
 
   function startSelectedEventStream() {
     if (!eventActive || !selectedCamera) return
-    liveVideo.source = String(selectedCamera.eventStreamUrl || "")
-    if (liveVideo.source === "") {
+    var streamUrl = String(selectedCamera.eventStreamUrl || "")
+    if (streamUrl === "") {
       eventLoading = false
+      eventStreamStarting = false
       eventError = "No recorded-event stream is available for this camera."
       return
     }
+    eventPlaybackAttempt += 1
+    eventPlaybackSelector = selectedEventSelector
     eventStreamStarting = true
+    liveVideo.source = streamUrl
     playbackStartTimeout.restart()
     liveVideo.play()
+  }
+
+  function retryOrFailSelectedEvent(message) {
+    if (!eventActive || eventPlaybackSelector !== selectedEventSelector) return
+    playbackStartTimeout.stop()
+    eventPlaybackRetry.stop()
+    eventPlaybackSelector = ""
+    liveVideo.stop()
+    liveVideo.source = ""
+    if (eventPlaybackAttempt < eventPlaybackMaxAttempts) {
+      eventLoading = true
+      eventStreamStarting = true
+      eventError = ""
+      eventPlaybackRetry.restart()
+      return
+    }
+    eventLoading = false
+    eventStreamStarting = false
+    eventError = String(message || "Recorded event is unavailable.")
+  }
+
+  function resetEventNavigation() {
+    eventsOpen = false
+    selectedEventSelector = ""
+    pendingEventSelector = ""
+    pendingEventId = ""
+    queuedEventSelector = ""
+    eventPlaybackSelector = ""
+    eventPlaybackAttempt = 0
   }
 
   function captureSelectedEventThumbnail() {
@@ -567,9 +615,8 @@ Panel {
     repeat: false
     onTriggered: {
       if (root.eventLoading) {
-        root.eventLoading = false
-        root.eventStreamStarting = false
-        root.eventError = "Recorded event playback timed out."
+        root.retryOrFailSelectedEvent("Recorded event playback timed out.")
+        return
       } else if (root.liveLoading) {
         root.liveLoading = false
         root.liveError = "Live video did not start within 12 seconds. The camera may be offline."
@@ -594,7 +641,14 @@ Panel {
 
   Timer {
     id: eventPlaybackDelay
-    interval: 750
+    interval: 1200
+    repeat: false
+    onTriggered: root.startSelectedEventStream()
+  }
+
+  Timer {
+    id: eventPlaybackRetry
+    interval: 1400
     repeat: false
     onTriggered: root.startSelectedEventStream()
   }
@@ -1060,24 +1114,26 @@ Panel {
               muted: !root.soundEnabled
               fillMode: VideoOutput.PreserveAspectCrop
               onPlaying: {
-                playbackStartTimeout.stop()
                 if (root.eventActive) {
+                  if (root.eventPlaybackSelector !== root.selectedEventSelector) return
+                  playbackStartTimeout.stop()
+                  eventPlaybackRetry.stop()
                   root.eventLoading = false
                   root.eventStreamStarting = false
                   root.eventError = ""
                   root.captureSelectedEventThumbnail()
                 } else {
+                  playbackStartTimeout.stop()
                   root.liveLoading = false
                   root.liveError = ""
                 }
               }
               onErrorOccurred: function(error, errorString) {
-                playbackStartTimeout.stop()
                 if (root.eventActive) {
-                  root.eventLoading = false
-                  root.eventStreamStarting = false
-                  root.eventError = String(errorString || "Recorded event is unavailable.")
+                  if (root.eventPlaybackSelector !== root.selectedEventSelector) return
+                  root.retryOrFailSelectedEvent(errorString)
                 } else {
+                  playbackStartTimeout.stop()
                   root.liveLoading = false
                   root.liveError = String(errorString || "Live video is unavailable.")
                 }
