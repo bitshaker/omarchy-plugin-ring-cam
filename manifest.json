@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "local.ring-cameras",
   "name": "Ring Cameras",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "author": "Omarchy Ring contributors",
   "license": "MIT",
   "description": "Live Ring camera views, recent recorded events, and notifications for the Omarchy bar.",

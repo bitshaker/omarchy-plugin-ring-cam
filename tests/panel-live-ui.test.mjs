@@ -16,11 +16,28 @@ test("selecting a camera starts its live video inside the panel", async () => {
   assert.doesNotMatch(panel, /"Open live"|"Stop live"/);
 });
 
+test("inline playback has a muted-by-default sound toggle", async () => {
+  const panel = await readFile(panelPath, "utf8");
+  const statusControls = panel.slice(
+    panel.indexOf("id: liveStatusControls"),
+    panel.indexOf("id: cameraActions")
+  );
+
+  assert.match(panel, /property bool soundEnabled: false/);
+  assert.match(panel, /muted: !root\.soundEnabled/);
+  assert.match(statusControls, /PanelActionButton \{[\s\S]*?id: soundToggleButton/);
+  assert.match(statusControls, /iconText: root\.soundEnabled \? "\\uf028" : "\\ueee8"/);
+  assert.match(statusControls, /tooltipText: root\.soundEnabled \? "Mute camera audio" : "Play camera audio"/);
+  assert.ok(statusControls.indexOf("id: soundToggleButton") < statusControls.indexOf('root.liveActive ? "● LIVE"'));
+  assert.match(statusControls, /onClicked: root\.toggleSound\(\)/);
+  assert.match(panel, /onOpenedChanged: \{[\s\S]*?if \(!opened\) \{[\s\S]*?soundEnabled = false/);
+});
+
 test("closing the panel stops hidden live or event playback", async () => {
   const panel = await readFile(panelPath, "utf8");
 
   assert.match(panel, /function close\(\) \{\s*stopPlayback\(\)/);
-  assert.match(panel, /onOpenedChanged: \{\s*if \(!opened && !embiggenPending\) stopPlayback\(\)/);
+  assert.match(panel, /onOpenedChanged: \{[\s\S]*?if \(!opened\) \{[\s\S]*?if \(!embiggenPending\) stopPlayback\(\)/);
   assert.match(panel, /function stopPlayback\(\) \{[\s\S]*?liveVideo\.stop\(\)[\s\S]*?liveVideo\.source = ""/);
   assert.match(panel, /function beginAuthentication\(\) \{\s*stopPlayback\(\)/);
 });

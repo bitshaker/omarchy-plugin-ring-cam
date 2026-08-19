@@ -31,6 +31,7 @@ Panel {
   property bool liveActive: false
   property bool liveLoading: false
   property string liveError: ""
+  property bool soundEnabled: false
   property bool offlineBlocked: false
   property bool eventActive: false
   property bool eventLoading: false
@@ -67,7 +68,10 @@ Panel {
   }
 
   onOpenedChanged: {
-    if (!opened && !embiggenPending) stopPlayback()
+    if (!opened) {
+      soundEnabled = false
+      if (!embiggenPending) stopPlayback()
+    }
   }
 
   function cameraById(id) {
@@ -386,6 +390,10 @@ Panel {
 
   function toggleEvents() {
     eventsOpen = !eventsOpen
+  }
+
+  function toggleSound() {
+    soundEnabled = !soundEnabled
   }
 
   function embiggenSelectedLive() {
@@ -835,27 +843,48 @@ Panel {
             }
           }
 
-          Text {
+          Row {
+            id: liveStatusControls
             anchors.left: cameraTabs.right
             anchors.leftMargin: Style.space(10)
             anchors.right: cameraActions.left
             anchors.rightMargin: Style.space(8)
             anchors.verticalCenter: parent.verticalCenter
-            text: root.eventActive
-              ? ("EVENT · " + root.selectedEventSelector)
-              : (root.selectedCameraOffline
-                ? "OFFLINE"
-                : (root.liveError !== ""
-                  ? "LIVE UNAVAILABLE"
-                  : (root.liveLoading ? "STARTING LIVE…" : (root.liveActive ? "● LIVE" : "STATUS UNKNOWN"))))
-            color: root.selectedCameraOffline || root.liveError !== ""
-              ? root.contentUrgent
-              : (root.eventActive ? root.contentForeground : Color.accent)
-            opacity: root.eventActive ? 0.72 : 1
-            font.family: root.bar ? root.bar.fontFamily : Style.font.family
-            font.pixelSize: Style.font.body
-            font.bold: true
-            elide: Text.ElideRight
+            spacing: Style.space(6)
+
+            PanelActionButton {
+              id: soundToggleButton
+              visible: root.liveActive || root.eventActive
+              iconText: root.soundEnabled ? "\uf028" : "\ueee8"
+              tooltipText: root.soundEnabled ? "Mute camera audio" : "Play camera audio"
+              foreground: root.soundEnabled ? Color.accent : root.contentForeground
+              hoverColor: Color.accent
+              bordered: true
+              size: Style.space(30)
+              enabled: root.liveError === "" && root.eventError === ""
+              onClicked: root.toggleSound()
+            }
+
+            Text {
+              width: parent.width - (soundToggleButton.visible
+                ? soundToggleButton.width + parent.spacing : 0)
+              anchors.verticalCenter: parent.verticalCenter
+              text: root.eventActive
+                ? ("EVENT · " + root.selectedEventSelector)
+                : (root.selectedCameraOffline
+                  ? "OFFLINE"
+                  : (root.liveError !== ""
+                    ? "LIVE UNAVAILABLE"
+                    : (root.liveLoading ? "STARTING LIVE…" : (root.liveActive ? "● LIVE" : "STATUS UNKNOWN"))))
+              color: root.selectedCameraOffline || root.liveError !== ""
+                ? root.contentUrgent
+                : (root.eventActive ? root.contentForeground : Color.accent)
+              opacity: root.eventActive ? 0.72 : 1
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+              elide: Text.ElideRight
+            }
           }
 
           Row {
@@ -919,7 +948,7 @@ Panel {
               anchors.fill: parent
               visible: root.liveActive || root.eventActive
               autoPlay: false
-              muted: true
+              muted: !root.soundEnabled
               fillMode: VideoOutput.PreserveAspectCrop
               onPlaying: {
                 playbackStartTimeout.stop()
@@ -965,6 +994,7 @@ Panel {
               horizontalAlignment: Text.AlignHCenter
               width: parent.width - Style.space(32)
             }
+
           }
 
           Rectangle {
