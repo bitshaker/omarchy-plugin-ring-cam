@@ -2,6 +2,8 @@
 
 A native Omarchy Quattro bar plugin for Ring camera notifications, live views, and recent recorded events.
 
+![Ring Cameras preview](preview.png)
+
 The bar icon opens a live view for the selected camera. Inline playback starts muted and includes a sound toggle. A doorbell or motion event is added to the camera's recent-events panel and creates an Omarchy notification that deep-links to the recording. Live video can be enlarged into `mpv` when needed, while right-clicking the bar icon refreshes the panel state.
 
 This project is not affiliated with Omarchy, Ring, or Amazon.
