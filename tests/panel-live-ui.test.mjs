@@ -50,7 +50,7 @@ test("closing the panel stops hidden live or event playback", async () => {
 test("events open beside the live view and play through Ring's event stream", async () => {
   const panel = await readFile(panelPath, "utf8");
 
-  assert.match(panel, /label: "Events " \+ root\.selectedEvents\.length/);
+  assert.match(panel, /label: "Events" \+ \(root\.selectedNewEventCount > 0/);
   assert.match(panel, /id: eventsPanel[\s\S]*?width: visible \? Math\.min/);
   assert.match(panel, /eventSelectProcess\.command = \["omarchy-ring", "select-event"/);
   assert.match(panel, /function beginEventSelection\(selector\)[\s\S]*?eventSelectionTimeout\.restart\(\)/);
@@ -69,6 +69,18 @@ test("events open beside the live view and play through Ring's event stream", as
   assert.match(panel, /eventPlaybackAttempt < eventPlaybackMaxAttempts/);
   assert.match(panel, /capture-event-thumbnail/);
   assert.match(panel, /label: "Back to live"/);
+});
+
+test("event counts clear per camera once its events are viewed", async () => {
+  const panel = await readFile(panelPath, "utf8");
+
+  assert.match(panel, /property var viewedEventIdsByCamera: \(\{\}\)/);
+  assert.match(panel, /readonly property int selectedNewEventCount: newEventCount\(selectedCamera\)/);
+  assert.match(panel, /function newEventCount\(camera\) \{[\s\S]*?viewed\[identity\] !== true[\s\S]*?return count/);
+  assert.match(panel, /function markSelectedEventsViewed\(\) \{[\s\S]*?next\[String\(selectedCamera\.id\)\] = viewed[\s\S]*?viewedEventIdsByCamera = next/);
+  assert.match(panel, /onEventsOpenChanged: \{\s*if \(eventsOpen\) markSelectedEventsViewed\(\)/);
+  assert.match(panel, /onSelectedEventsChanged: \{\s*if \(eventsOpen\) markSelectedEventsViewed\(\)/);
+  assert.doesNotMatch(panel, /label: "Events " \+ root\.selectedEvents\.length/);
 });
 
 test("offline cameras are identified and stalled live streams time out", async () => {

@@ -54,6 +54,7 @@ Panel {
   property string thumbnailProcessSelector: ""
   property string pendingEventSelector: ""
   property string pendingEventId: ""
+  property var viewedEventIdsByCamera: ({})
   property bool embiggenPending: false
   readonly property color contentForeground: bar ? bar.foreground : Color.foreground
   readonly property color contentUrgent: bar ? bar.urgent : Color.urgent
@@ -65,6 +66,7 @@ Panel {
     || (cameras.length > 0 ? cameras[0] : null)
   readonly property var selectedEvents: selectedCamera && selectedCamera.recentEvents
     ? selectedCamera.recentEvents : []
+  readonly property int selectedNewEventCount: newEventCount(selectedCamera)
   readonly property int streamableCameraCount: {
     var count = 0
     for (var i = 0; i < cameras.length; i++)
@@ -96,10 +98,50 @@ Panel {
     }
   }
 
+  onEventsOpenChanged: {
+    if (eventsOpen) markSelectedEventsViewed()
+  }
+
+  onSelectedEventsChanged: {
+    if (eventsOpen) markSelectedEventsViewed()
+  }
+
   function cameraById(id) {
     for (var i = 0; i < cameras.length; i++)
       if (String(cameras[i].id) === String(id)) return cameras[i]
     return null
+  }
+
+  function eventIdentity(event) {
+    if (!event) return ""
+    if (event.id) return String(event.id)
+    return String(event.type || "") + "|" + String(event.at || "")
+  }
+
+  function newEventCount(camera) {
+    if (!camera || !camera.recentEvents) return 0
+    var viewed = viewedEventIdsByCamera[String(camera.id)] || ({})
+    var count = 0
+    for (var i = 0; i < camera.recentEvents.length; i++) {
+      var identity = eventIdentity(camera.recentEvents[i])
+      if (identity !== "" && viewed[identity] !== true) count += 1
+    }
+    return count
+  }
+
+  function markSelectedEventsViewed() {
+    if (!selectedCamera) return
+    var viewed = ({})
+    for (var i = 0; i < selectedEvents.length; i++) {
+      var identity = eventIdentity(selectedEvents[i])
+      if (identity !== "") viewed[identity] = true
+    }
+
+    var next = ({})
+    for (var cameraId in viewedEventIdsByCamera)
+      next[cameraId] = viewedEventIdsByCamera[cameraId]
+    next[String(selectedCamera.id)] = viewed
+    viewedEventIdsByCamera = next
   }
 
   function selectCamera(id) {
@@ -1184,7 +1226,8 @@ Panel {
             }
 
             ActionButton {
-              label: "Events " + root.selectedEvents.length
+              label: "Events" + (root.selectedNewEventCount > 0
+                ? " " + root.selectedNewEventCount : "")
               outlined: root.eventsOpen
               enabled: !!root.selectedCamera
               onTriggered: root.toggleEvents()
