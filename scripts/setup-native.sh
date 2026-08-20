@@ -215,8 +215,10 @@ install_ring_mqtt() {
     progress "Installing pinned ring-mqtt $ring_mqtt_version…"
     clone_stage=$(mktemp -d "$data_home/omarchy-ring/.ring-mqtt.XXXXXX")
     trap 'rm -rf -- "$clone_stage"' RETURN
-    git clone --branch "$ring_mqtt_version" --depth 1 \
-      https://github.com/tsightler/ring-mqtt.git "$clone_stage"
+    git -C "$clone_stage" init
+    git -C "$clone_stage" remote add origin https://github.com/tsightler/ring-mqtt.git
+    git -C "$clone_stage" fetch --depth 1 origin "$ring_mqtt_commit"
+    git -C "$clone_stage" checkout --detach "$ring_mqtt_commit"
     mv -- "$clone_stage" "$ring_dir"
     trap - RETURN
     fresh_install=true
@@ -226,9 +228,8 @@ install_ring_mqtt() {
     [[ ! -f $ring_dir/ring-state.json ]] || \
       cp -f "$ring_dir/ring-state.json" "$ring_dir/ring-state.json.user-backup"
     git -C "$ring_dir" checkout -- config.json
-    git -C "$ring_dir" fetch --depth 1 origin \
-      "refs/tags/$ring_mqtt_version:refs/tags/$ring_mqtt_version"
-    git -C "$ring_dir" checkout --detach "$ring_mqtt_version"
+    git -C "$ring_dir" fetch --depth 1 origin "$ring_mqtt_commit"
+    git -C "$ring_dir" checkout --detach "$ring_mqtt_commit"
     cp -f "$ring_dir/config.json.user-backup" "$ring_dir/config.json"
     [[ ! -f $ring_dir/ring-state.json.user-backup ]] || \
       cp -f "$ring_dir/ring-state.json.user-backup" "$ring_dir/ring-state.json"

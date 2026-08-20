@@ -15,7 +15,7 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   const packageIndex = setup.lastIndexOf("\ninstall_official_packages\n");
   const runtimeIndex = setup.lastIndexOf("\nverify_runtime\n");
   const go2rtcIndex = setup.lastIndexOf("\ninstall_go2rtc\n");
-  const cloneIndex = setup.indexOf('git clone --branch "$ring_mqtt_version"');
+  const fetchIndex = setup.indexOf('git -C "$clone_stage" fetch --depth 1 origin "$ring_mqtt_commit"');
   const npmIndex = setup.indexOf('npm_command --prefix "$ring_dir" ci --omit=dev --no-audit --ignore-scripts');
   const serviceIndex = setup.lastIndexOf("\nstart_services\n");
   const startFunction = setup.slice(setup.indexOf("start_services()"), serviceIndex);
@@ -35,6 +35,12 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /npm_command --prefix "\$ring_dir" ci --omit=dev --no-audit --ignore-scripts/);
   assert.match(setup, /audit --omit=dev --json/);
   assert.match(setup, /clone_stage=\$\(mktemp -d/);
+  assert.match(setup, /git -C "\$clone_stage" fetch --depth 1 origin "\$ring_mqtt_commit"/);
+  assert.match(setup, /git -C "\$clone_stage" checkout --detach "\$ring_mqtt_commit"/);
+  assert.match(setup, /git -C "\$ring_dir" fetch --depth 1 origin "\$ring_mqtt_commit"/);
+  assert.match(setup, /git -C "\$ring_dir" checkout --detach "\$ring_mqtt_commit"/);
+  assert.doesNotMatch(setup, /git clone --branch "\$ring_mqtt_version"/);
+  assert.doesNotMatch(setup, /refs\/tags\/\$ring_mqtt_version/);
   assert.match(setup, /mv -- "\$clone_stage" "\$ring_dir"/);
   assert.match(setup, /resolved_commit=\$\(git -C "\$ring_dir" rev-parse HEAD\)/);
   assert.match(setup, /resolved_commit != "\$ring_mqtt_commit"/);
@@ -46,7 +52,7 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.ok(supportIndex >= 0 && supportIndex < packageIndex);
   assert.ok(packageIndex < runtimeIndex);
   assert.ok(runtimeIndex < go2rtcIndex);
-  assert.ok(cloneIndex < npmIndex);
+  assert.ok(fetchIndex >= 0 && fetchIndex < npmIndex);
   assert.ok(go2rtcIndex < serviceIndex);
   assert.ok(markerIndex > enabledServicesIndex, "success marker must be written only after services start");
 });
@@ -79,13 +85,14 @@ exit 0
   await writeFile(join(stubs, "systemctl"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$SYSTEMCTL_LOG\"\nexit 0\n");
   await writeFile(join(stubs, "git"), `#!/bin/bash
 set -e
-if [[ $1 == clone ]]; then
-  target=\${!#}
-  mkdir -p "$target/.git" "$target/scripts"
-  printf '{}\\n' >"$target/config.json"
-  printf '#!/bin/sh\\n' >"$target/scripts/start-stream.sh"
-  printf '#!/bin/sh\\n' >"$target/scripts/monitor-stream.sh"
-  exit 0
+if [[ $1 == -C && $3 == init ]]; then
+  mkdir -p "$2/.git"
+fi
+if [[ $1 == -C && $3 == checkout ]]; then
+  mkdir -p "$2/scripts"
+  printf '{}\\n' >"$2/config.json"
+  printf '#!/bin/sh\\n' >"$2/scripts/start-stream.sh"
+  printf '#!/bin/sh\\n' >"$2/scripts/monitor-stream.sh"
 fi
 if [[ $1 == -C && $3 == rev-parse ]]; then
   printf '%s\\n' d28fdbd56a850d57cce2fdf43a438033e78f1e6b
