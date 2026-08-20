@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-plugin_id="local.ring-cameras"
+plugin_id="bitshaker.ring-cameras"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -10,7 +10,8 @@ config_file="$config_home/omarchy-ring/config.json"
 state_file="$state_home/omarchy-ring/state.json"
 snapshot_dir="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-ring/snapshots"
 ring_mqtt_dir="$data_home/omarchy-ring/ring-mqtt"
-lib_dir="$HOME/.local/lib/omarchy-ring"
+plugin_dir="$config_home/omarchy/plugins/$plugin_id"
+setup_script="$plugin_dir/scripts/setup-native.sh"
 
 usage() {
   cat <<'EOF'
@@ -41,7 +42,7 @@ EOF
 
 require_state() {
   if [[ ! -r $state_file ]]; then
-    echo "No Ring state yet. Run: omarchy-ring setup-native" >&2
+    echo "No Ring state yet. Open Ring Cameras and choose Install backend." >&2
     exit 1
   fi
 }
@@ -239,7 +240,7 @@ view_all_cameras() {
 
 authenticate() {
   if [[ ! -f $ring_mqtt_dir/init-ring-mqtt.js ]]; then
-    echo "ring-mqtt is not installed. Run: omarchy-ring setup-native" >&2
+    echo "ring-mqtt is not installed. Open Ring Cameras and choose Install backend." >&2
     exit 1
   fi
   omarchy-shell shell summon "$plugin_id" '{"authenticate":true}'
@@ -285,7 +286,7 @@ authenticate)
   authenticate
   ;;
 setup-native)
-  exec "$lib_dir/setup-native.sh"
+  exec "$setup_script"
   ;;
 test-notification)
   omarchy-notification-send \
@@ -312,7 +313,7 @@ logs)
   journalctl --user -fu "$service"
   ;;
 update-backend)
-  exec "$lib_dir/setup-native.sh" --update
+  exec "$setup_script" --update
   ;;
 -h|--help|help|'')
   usage

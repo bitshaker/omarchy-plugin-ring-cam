@@ -1,0 +1,21 @@
+name: Validate plugin
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check shell syntax
+        run: bash -n install.sh bin/omarchy-ring scripts/setup-native.sh scripts/remove-backend.sh
+      - name: Run tests
+        run: node --test tests/*.test.mjs

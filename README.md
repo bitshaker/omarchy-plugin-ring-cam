@@ -20,14 +20,11 @@ Everything runs natively as your user. Docker is not used.
 
 ## Install
 
-From this repository:
+Find **Ring Cameras** in the Omarchy plugin manager, then install and enable it there.
 
-```sh
-./install.sh
-omarchy-ring setup-native
-```
+Open the new Ring icon and choose **Install backend**. The panel shows setup progress and, only when system packages are missing, opens Omarchy's graphical system-authentication prompt. You do not need to type or run a terminal command.
 
-The native setup uses Omarchy's package helpers to install official Arch packages (`nodejs-lts-jod`, `npm`, `mosquitto`, `jq`, `mpv`, `ffmpeg`, and `qt6-multimedia`) plus AUR `go2rtc`. It installs pinned upstream `ring-mqtt` 5.9.3 under `~/.local/share/omarchy-ring/`.
+The one-time setup installs official Arch packages (`git`, `curl`, `nodejs-lts-jod`, `npm`, `mosquitto`, `jq`, `mpv`, `ffmpeg`, and `qt6-multimedia`). It downloads the pinned upstream `go2rtc` 1.9.14 binary for the current architecture over HTTPS and verifies its published SHA-256 checksum before installing it for the current user. It also installs upstream `ring-mqtt` 5.9.3 under `~/.local/share/omarchy-ring/` and verifies the checkout against its immutable release commit before running `npm ci`.
 
 After native setup, open the Ring icon in the bar and sign in there. The panel handles Ring's 2FA challenge and keeps any error visible so you can correct it without reopening a terminal. `omarchy-ring authenticate` opens the same sign-in panel.
 
@@ -38,6 +35,19 @@ Your password and 2FA code travel to the local authentication helper over standa
 ```
 
 The file and parent service directory are user-owned. The installer sets the token file to mode `0600`.
+
+## Remove
+
+Remove **Ring Cameras** with the Omarchy plugin manager. No terminal command is needed.
+
+Once the manager removes the plugin repository, its user-level cleanup watcher:
+
+- stops and disables the three `omarchy-ring-*` services;
+- removes the local Ring refresh token, configuration, cached snapshots, state, and pinned `ring-mqtt` checkout;
+- removes the user-local `go2rtc` binary only when this plugin originally installed it; and
+- leaves shared Arch packages installed so removal cannot break another application.
+
+The cleanup is deliberately scoped to paths named `omarchy-ring` and the plugin's own systemd units. Removing or merely disabling another plugin does not trigger it.
 
 ## Usage
 
@@ -106,32 +116,25 @@ If you add RTSP credentials, put the same values in the `livestream_user` and `l
 
 ## Existing ring-mqtt or MQTT installations
 
-You can skip `setup-native` and point `config.json` at an existing MQTT broker. The bridge subscribes to the standard `ring/<location>/camera/<device>/...` topics published by `ring-mqtt`. Set `rtspHost` to the externally reachable ring-mqtt RTSP host and port.
-
-Install the UI and bridge with `./install.sh`, make sure `mosquitto_sub` is present, edit the configuration, then enable only the bridge:
-
-```sh
-systemctl --user enable --now omarchy-ring-bridge.service
-```
+Advanced users can point `~/.config/omarchy-ring/config.json` at an existing MQTT broker after completing the in-panel setup. The bridge subscribes to the standard `ring/<location>/camera/<device>/...` topics published by `ring-mqtt`. Set `rtspHost` to the externally reachable ring-mqtt RTSP host and port.
 
 ## Update
 
-The backend is pinned so an upstream release cannot silently change the authentication or streaming contract:
-
-```sh
-omarchy-ring update-backend
-```
-
-Update the `ring_mqtt_version` in `scripts/setup-native.sh` only after reviewing the upstream release and testing it.
+Use the Omarchy plugin manager to update the plugin repository. Backend versions remain pinned, so an upstream release cannot silently change the authentication or streaming contract. A future backend version is adopted only after its version and checksum are reviewed in `scripts/setup-native.sh`.
 
 ## Security and privacy
 
 - MQTT listens only on `127.0.0.1`; it is not exposed to the LAN.
+- Backend installation requires explicit consent from the panel; enabling the plugin alone does not install packages or execute privileged commands.
+- Missing official packages are installed through a graphical Polkit prompt. The plugin never uses an embedded password or requests unrestricted root access.
+- The downloaded `go2rtc` executable is pinned and checksum-verified before it is made executable.
 - Ring credentials are passed privately over standard input to the installed helper and are never saved or placed in process arguments.
 - Refresh tokens, plugin state, and cached snapshots are stored in user-only paths.
 - Cached event snapshots live in `~/.cache/omarchy-ring/snapshots/`.
 - All Ring video still travels through Ring cloud servers. This is not a local-camera conversion.
-- Review the upstream `ring-mqtt`, `ring-client-api`, and AUR `go2rtc` sources before installing them.
+- Review the upstream `ring-mqtt`, `ring-client-api`, and `go2rtc` sources before installing them.
+
+External projects retain their own licenses and security policies: [ring-mqtt](https://github.com/tsightler/ring-mqtt), [ring-client-api](https://github.com/dgreif/ring), [go2rtc](https://github.com/AlexxIT/go2rtc), [Mosquitto](https://mosquitto.org/), [FFmpeg](https://ffmpeg.org/), and [mpv](https://mpv.io/).
 
 ## Ring limitations
 
@@ -147,12 +150,12 @@ The Ring API used by `ring-mqtt` is unofficial and can change without notice. En
 omarchy plugin validate .
 qmllint -I "$OMARCHY_PATH/shell" BarWidget.qml Panel.qml
 node --test tests/*.test.mjs
-bash -n install.sh bin/omarchy-ring scripts/setup-native.sh
+bash -n install.sh bin/omarchy-ring scripts/setup-native.sh scripts/remove-backend.sh
 ```
 
 ## Publish
 
-`local.ring-cameras` is intentionally a local development ID. Before publishing to the Omarchy plugin marketplace, replace it in `manifest.json`, `BarWidget.qml`, `Panel.qml`, and `bin/omarchy-ring` with a namespace you control, then update the author and repository metadata.
+The repository follows the Omarchy marketplace contract with the permanent namespaced ID `bitshaker.ring-cameras`, a root-level manifest, public documentation, an MIT license, manager-based installation and removal, explicit dependency consent, and a reversible local backend lifecycle.
 
 ## License
 

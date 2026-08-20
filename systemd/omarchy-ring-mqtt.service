@@ -7,6 +7,7 @@ Wants=network-online.target omarchy-ring-mosquitto.service omarchy-ring-bridge.s
 [Service]
 Type=simple
 WorkingDirectory=%h/.local/share/omarchy-ring/ring-mqtt
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/bin
 ExecStart=/usr/bin/node %h/.local/share/omarchy-ring/ring-mqtt/ring-mqtt.js
 Restart=on-failure
 RestartSec=8

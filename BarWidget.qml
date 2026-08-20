@@ -5,7 +5,7 @@ import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "local.ring-cameras"
+  moduleName: "bitshaker.ring-cameras"
 
   readonly property bool opened: panelLoader.item
     ? panelLoader.item.opened === true

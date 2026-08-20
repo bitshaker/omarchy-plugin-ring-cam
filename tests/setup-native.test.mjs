@@ -1,33 +1,107 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { access, chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import test from "node:test";
 
 const setupPath = new URL("../scripts/setup-native.sh", import.meta.url);
+const execFileAsync = promisify(execFile);
 
-test("native setup prepares go2rtc files after cloning", async () => {
+test("manager setup is explicit, pinned, and prepares services in a safe order", async () => {
   const setup = await readFile(setupPath, "utf8");
-  assert.match(setup, /omarchy pkg add .*qt6-multimedia/);
+  const supportIndex = setup.lastIndexOf("\ninstall_support_files\n");
+  const packageIndex = setup.lastIndexOf("\ninstall_official_packages\n");
+  const go2rtcIndex = setup.lastIndexOf("\ninstall_go2rtc\n");
   const cloneIndex = setup.indexOf('git clone --branch "$ring_mqtt_version"');
-  const fileModeIndexes = [...setup.matchAll(/git -C "\$ring_dir" config core\.fileMode false/g)]
-    .map(match => match.index);
-  const mkdirIndex = setup.indexOf('mkdir -p "$ring_dir/config"');
-  const chmodIndex = setup.indexOf('chmod 700 "$ring_dir/config"');
-  const scriptsIndex = setup.indexOf("chmod 755 \\");
-  const startScriptIndex = setup.indexOf('"$ring_dir/scripts/start-stream.sh"');
-  const monitorScriptIndex = setup.indexOf('"$ring_dir/scripts/monitor-stream.sh"');
-  const serviceIndex = setup.indexOf("systemctl --user daemon-reload");
+  const npmIndex = setup.indexOf('npm --prefix "$ring_dir" ci --omit=dev');
+  const serviceIndex = setup.lastIndexOf("\nstart_services\n");
+  const startFunction = setup.slice(setup.indexOf("start_services()"), serviceIndex);
+  const enabledServicesIndex = startFunction.indexOf("systemctl --user enable --now omarchy-ring-bridge.service");
+  const markerIndex = startFunction.indexOf('>"$marker_file"');
 
-  assert.notEqual(cloneIndex, -1, "setup must retain the ring-mqtt clone step");
-  assert.equal(fileModeIndexes.length, 2, "setup must handle existing and fresh checkouts");
-  assert.ok(fileModeIndexes[0] < cloneIndex, "existing mode changes must not block updates");
-  assert.ok(fileModeIndexes[1] > cloneIndex, "fresh clones must ignore executable-bit changes");
-  assert.notEqual(mkdirIndex, -1, "setup must create ring-mqtt/config");
-  assert.notEqual(chmodIndex, -1, "the go2rtc config directory must be private");
-  assert.notEqual(scriptsIndex, -1, "go2rtc streaming helpers must be executable");
-  assert.ok(startScriptIndex > scriptsIndex, "start-stream.sh must be executable");
-  assert.ok(monitorScriptIndex > startScriptIndex, "monitor-stream.sh must be executable");
-  assert.ok(mkdirIndex > cloneIndex, "the config directory must not block a fresh clone");
-  assert.ok(chmodIndex > mkdirIndex, "permissions must be applied after creation");
-  assert.ok(scriptsIndex > chmodIndex, "streaming helpers must be prepared after cloning");
-  assert.ok(serviceIndex > scriptsIndex, "go2rtc files must be ready before services start");
+  assert.match(setup, /--plugin-manager\) plugin_manager=true/);
+  assert.match(setup, /pkexec \/usr\/bin\/pacman -S --noconfirm --needed/);
+  assert.match(setup, /go2rtc_version="v1\.9\.14"/);
+  assert.match(setup, /32d616af226bd731678ffde328b94cfb94e30339bfefc469cfb76323144615a6/);
+  assert.match(setup, /sha256sum --check --status/);
+  assert.match(setup, /ring_mqtt_version="v5\.9\.3"/);
+  assert.match(setup, /ring_mqtt_commit="d28fdbd56a850d57cce2fdf43a438033e78f1e6b"/);
+  assert.match(setup, /clone_stage=\$\(mktemp -d/);
+  assert.match(setup, /mv -- "\$clone_stage" "\$ring_dir"/);
+  assert.match(setup, /resolved_commit=\$\(git -C "\$ring_dir" rev-parse HEAD\)/);
+  assert.match(setup, /resolved_commit != "\$ring_mqtt_commit"/);
+  assert.match(setup, /systemctl --user enable --now omarchy-ring-cleanup\.path/);
+  assert.match(setup, /chmod 700 "\$ring_dir\/config"/);
+  assert.match(setup, /"\$ring_dir\/scripts\/start-stream\.sh"/);
+  assert.match(setup, /"\$ring_dir\/scripts\/monitor-stream\.sh"/);
+
+  assert.ok(supportIndex >= 0 && supportIndex < packageIndex);
+  assert.ok(packageIndex < go2rtcIndex);
+  assert.ok(cloneIndex < npmIndex);
+  assert.ok(go2rtcIndex < serviceIndex);
+  assert.ok(markerIndex > enabledServicesIndex, "success marker must be written only after services start");
+});
+
+test("manager setup completes in an isolated home without terminal input", async () => {
+  const home = await mkdtemp(join(tmpdir(), "omarchy-ring-setup-"));
+  const config = join(home, "config");
+  const state = join(home, "state");
+  const data = join(home, "data");
+  const cache = join(home, "cache");
+  const stubs = join(home, "stubs");
+  const localBin = join(home, ".local", "bin");
+  const systemctlLog = join(home, "systemctl.log");
+
+  await mkdir(stubs, { recursive: true });
+  await mkdir(localBin, { recursive: true });
+  await writeFile(join(localBin, "go2rtc"), "#!/bin/sh\nexit 0\n");
+  await chmod(join(localBin, "go2rtc"), 0o755);
+
+  await writeFile(join(stubs, "pacman"), "#!/bin/sh\n[ \"$1\" = \"-Q\" ] && exit 0\nexit 0\n");
+  await writeFile(join(stubs, "npm"), "#!/bin/sh\nexit 0\n");
+  await writeFile(join(stubs, "systemctl"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$SYSTEMCTL_LOG\"\nexit 0\n");
+  await writeFile(join(stubs, "git"), `#!/bin/bash
+set -e
+if [[ $1 == clone ]]; then
+  target=\${!#}
+  mkdir -p "$target/.git" "$target/scripts"
+  printf '{}\\n' >"$target/config.json"
+  printf '#!/bin/sh\\n' >"$target/scripts/start-stream.sh"
+  printf '#!/bin/sh\\n' >"$target/scripts/monitor-stream.sh"
+  exit 0
+fi
+if [[ $1 == -C && $3 == rev-parse ]]; then
+  printf '%s\\n' d28fdbd56a850d57cce2fdf43a438033e78f1e6b
+fi
+exit 0
+`);
+  for (const command of ["pacman", "npm", "systemctl", "git"])
+    await chmod(join(stubs, command), 0o755);
+
+  await execFileAsync("bash", [setupPath.pathname, "--plugin-manager"], {
+    env: {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: config,
+      XDG_STATE_HOME: state,
+      XDG_DATA_HOME: data,
+      XDG_CACHE_HOME: cache,
+      PATH: `${stubs}:/usr/bin`,
+      SYSTEMCTL_LOG: systemctlLog,
+    },
+  });
+
+  const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
+  const systemctlCalls = await readFile(systemctlLog, "utf8");
+  assert.equal(marker.pluginId, "bitshaker.ring-cameras");
+  assert.equal(marker.ringMqttCommit, "d28fdbd56a850d57cce2fdf43a438033e78f1e6b");
+  assert.equal(marker.managedGo2rtc, false);
+  await access(join(home, ".local", "lib", "omarchy-ring", "remove-backend.sh"));
+  await access(join(config, "systemd", "user", "omarchy-ring-cleanup.path"));
+  await access(join(config, "omarchy-ring", "config.json"));
+  assert.match(systemctlCalls, /enable --now omarchy-ring-cleanup\.path/);
+  assert.match(systemctlCalls, /enable --now omarchy-ring-mosquitto\.service/);
+  assert.match(systemctlCalls, /enable --now omarchy-ring-bridge\.service/);
 });

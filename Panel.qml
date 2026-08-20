@@ -7,15 +7,21 @@ import qs.Ui
 
 Panel {
   id: root
-  moduleName: "local.ring-cameras"
+  moduleName: "bitshaker.ring-cameras"
   manageIpc: false
 
   property var anchorItem: null
   property var hostWidget: null
   readonly property var barIdentity: hostWidget || root
+  readonly property string pluginId: "bitshaker.ring-cameras"
+  readonly property string pluginDir: Quickshell.env("HOME") + "/.config/omarchy/plugins/" + pluginId
+  readonly property string installMarkerPath: Quickshell.env("HOME") + "/.local/share/omarchy-ring/.installed"
   readonly property string statePath: Quickshell.env("HOME") + "/.local/state/omarchy-ring/state.json"
   readonly property string authHelperPath: Quickshell.env("HOME") + "/.local/lib/omarchy-ring/auth-helper.mjs"
   property var bridgeState: ({ connected: false, cameras: [], lastEvent: null })
+  property bool backendInstalled: false
+  property bool setupBusy: false
+  property string setupMessage: "Install the private local backend to connect this plugin to Ring."
   property string selectedCameraId: ""
   property string parseError: ""
   property int revision: 0
@@ -281,6 +287,18 @@ Panel {
     }
   }
 
+  function beginBackendSetup() {
+    if (setupProcess.running) return
+    setupBusy = true
+    setupMessage = "Preparing the local Ring backend…"
+    setupProcess.running = true
+  }
+
+  function handleSetupOutput(line) {
+    var cleaned = String(line || "").replace(/[\r\n\t]+/g, " ").trim()
+    if (cleaned !== "") setupMessage = cleaned.slice(0, 600)
+  }
+
   function open(payloadJson) {
     var payload = ({})
     try { payload = JSON.parse(String(payloadJson || "{}")) } catch (error) {}
@@ -288,9 +306,13 @@ Panel {
     pendingEventSelector = String(payload.eventSelector || "")
     pendingEventId = String(payload.eventId || "")
     eventsOpen = pendingEventSelector !== "" || pendingEventId !== ""
+    root.controller.show()
+    if (!backendInstalled) {
+      installMarkerFile.reload()
+      return
+    }
     reloadState()
     checkAuthentication()
-    root.controller.show()
     if (payload.authenticate) beginAuthentication()
     else Qt.callLater(function() {
       if (!root.selectedCamera) return
@@ -598,6 +620,22 @@ Panel {
   }
 
   FileView {
+    id: installMarkerFile
+    path: root.installMarkerPath
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      root.backendInstalled = true
+      root.setupBusy = false
+      root.setupMessage = "Backend installed. Sign in to Ring to finish setup."
+      root.reloadState()
+      root.checkAuthentication()
+    }
+    onLoadFailed: root.backendInstalled = false
+  }
+
+  FileView {
     id: stateFile
     path: root.statePath
     watchChanges: true
@@ -605,6 +643,14 @@ Panel {
     onFileChanged: reload()
     onLoaded: root.applyState(text())
     onLoadFailed: root.parseError = "Waiting for the Ring bridge"
+  }
+
+  Timer {
+    interval: 1500
+    repeat: true
+    running: !root.backendInstalled || root.setupBusy
+    triggeredOnStart: true
+    onTriggered: installMarkerFile.reload()
   }
 
   Timer {
@@ -674,7 +720,7 @@ Panel {
     id: authStatusTimer
     interval: 10000
     repeat: true
-    running: true
+    running: root.backendInstalled
     triggeredOnStart: true
     onTriggered: root.checkAuthentication()
   }
@@ -700,6 +746,20 @@ Panel {
 
   Process { id: viewProcess; running: false }
   Process { id: settingsProcess; running: false }
+
+  Process {
+    id: setupProcess
+    command: [root.pluginDir + "/scripts/setup-native.sh", "--plugin-manager"]
+    running: false
+    stdout: SplitParser { onRead: function(line) { root.handleSetupOutput(line) } }
+    stderr: SplitParser { onRead: function(line) { root.handleSetupOutput(line) } }
+    onExited: function(exitCode) {
+      root.setupBusy = false
+      installMarkerFile.reload()
+      if (exitCode !== 0 && !root.backendInstalled)
+        root.setupMessage = root.setupMessage + " Setup did not complete; correct the problem and try again."
+    }
+  }
 
   Process {
     id: eventSelectProcess
@@ -811,6 +871,8 @@ Panel {
 
           Row {
             id: headerActions
+            visible: root.backendInstalled
+            width: visible ? implicitWidth : 0
             spacing: Style.space(6)
 
             ActionButton {
@@ -838,8 +900,60 @@ Panel {
         }
 
         Rectangle {
+          id: setupCard
+          visible: !root.backendInstalled
+          width: parent.width
+          height: visible ? setupContent.implicitHeight + Style.space(24) : 0
+          radius: 0
+          color: root.contentSurface
+
+          Column {
+            id: setupContent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Style.space(12)
+            spacing: Style.space(10)
+
+            Text {
+              width: parent.width
+              text: "FINISH SETTING UP RING CAMERAS"
+              color: root.contentForeground
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.subtitle
+              font.bold: true
+            }
+
+            Text {
+              width: parent.width
+              text: "This one-time step installs the local, user-owned Ring bridge and its media dependencies. A graphical system authentication prompt may appear. Ring credentials are entered here later and are never passed on the command line."
+              color: root.contentForeground
+              opacity: 0.78
+              wrapMode: Text.Wrap
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            Text {
+              width: parent.width
+              text: root.setupMessage
+              color: root.setupBusy ? Color.accent : root.contentForeground
+              wrapMode: Text.Wrap
+              font.family: root.bar ? root.bar.fontFamily : Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            ActionButton {
+              label: root.setupBusy ? "Installing…" : "Install backend"
+              enabled: !root.setupBusy
+              onTriggered: root.beginBackendSetup()
+            }
+          }
+        }
+
+        Rectangle {
           id: authCard
-          visible: root.showAuthForm
+          visible: root.backendInstalled && root.showAuthForm
           width: parent.width
           height: visible ? authContent.implicitHeight + Style.space(24) : 0
           radius: 0
@@ -956,7 +1070,7 @@ Panel {
 
         Rectangle {
           id: cameraRail
-          visible: !root.showAuthForm
+          visible: root.backendInstalled && !root.showAuthForm
           width: parent.width
           height: visible ? Style.space(42) : 0
           radius: 0
@@ -1087,7 +1201,7 @@ Panel {
 
         Row {
           id: viewerArea
-          visible: !root.showAuthForm
+          visible: root.backendInstalled && !root.showAuthForm
           width: parent.width
           height: visible ? Style.space(330) : 0
           spacing: root.eventsOpen ? Style.space(8) : 0

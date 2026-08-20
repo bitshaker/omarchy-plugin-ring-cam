@@ -1,0 +1,9 @@
+[Unit]
+Description=Clean up Omarchy Ring after plugin removal
+
+[Path]
+PathChanged=%h/.config/omarchy/plugins
+Unit=omarchy-ring-cleanup.service
+
+[Install]
+WantedBy=default.target

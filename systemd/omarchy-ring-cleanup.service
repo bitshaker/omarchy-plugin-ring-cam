@@ -1,0 +1,6 @@
+[Unit]
+Description=Remove private Omarchy Ring backend files when the plugin is gone
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash %h/.local/lib/omarchy-ring/remove-backend.sh --if-plugin-missing
