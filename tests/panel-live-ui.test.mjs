@@ -96,4 +96,6 @@ test("Embiggen starts mpv before releasing inline playback", async () => {
   assert.match(panel, /id: embiggenHandoff[\s\S]*?root\.stopLive\(\)[\s\S]*?root\.controller\.hide\(\)/);
   assert.match(panel, /label: root\.embiggenPending \? "Opening…" : "Embiggen"/);
   assert.match(panel, /label: "Embiggen all"/);
+  assert.match(panel, /property int streamableCameraCount:[\s\S]*?cameras\[i\]\.online !== false/);
+  assert.match(panel, /label: "Embiggen all"[\s\S]*?enabled: root\.streamableCameraCount > 0/);
 });

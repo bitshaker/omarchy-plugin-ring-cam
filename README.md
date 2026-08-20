@@ -49,7 +49,7 @@ The file and parent service directory are user-owned. The installer sets the tok
 - Choose **Events** to browse the latest motion and doorbell recordings reported by `ring-mqtt`, plus captured snapshots for up to five events of each type observed by the bridge.
 - Choose **View event** to play a recording in the panel, then **Back to live** to return to the camera.
 - Choose **Embiggen** to move the selected live view into `mpv` and close the panel.
-- Choose **Embiggen all**, or middle-click the icon, to open all cameras externally and close the panel.
+- Choose **Embiggen all**, or middle-click the icon, to open the available cameras together in one centered `mpv` window and close the panel. The window appears immediately with a loading message while its streams initialize, and cameras reported offline are omitted. The 16:9-aware grid stacks two cameras vertically, uses 2×2 for four, and 2×3 for five or six cameras; incomplete final rows are centered.
 - Right-click the icon to refresh state.
 - Click a Ring event notification to open the originating camera and recorded event directly.
 
@@ -135,7 +135,7 @@ Update the `ring_mqtt_version` in `scripts/setup-native.sh` only after reviewing
 
 ## Ring limitations
 
-Ring cameras are designed for event-based and short interactive viewing. Do not use **Open all** as a continuous monitor: live streaming can drain batteries, heat cameras, and suppress motion/ding events while a stream is active.
+Ring cameras are designed for event-based and short interactive viewing. Do not use **Embiggen all** as a continuous monitor: live streaming can drain batteries, heat cameras, and suppress motion/ding events while a stream is active.
 
 Camera availability uses Ring's health data as a practical proxy: a reported Wi-Fi network or signal means online, while explicit null Wi-Fi health fields mean offline. Wired health data is handled the same way. This device-health result takes precedence over `ring-mqtt`'s generic online heartbeat, which prevents an unplugged camera from briefly appearing online during metadata refreshes. If Ring omits connectivity health entirely, the panel reports unknown instead of guessing. Live video reports a timeout if playback does not begin within 12 seconds.
 

@@ -26,7 +26,7 @@ Commands:
                         Select one of Ring's five recent recorded events
   capture-event-thumbnail <camera-id> <output-path>
                         Capture one frame from the selected recorded event
-  view-all              Open all discovered cameras in mpv
+  view-all              Open all available cameras in mpv
   list                  List discovered cameras
   status                Show service and camera status
   configure             Open the plugin configuration
@@ -167,6 +167,76 @@ view_camera() {
     "$url" >/dev/null 2>&1 &
 }
 
+view_all_cameras() {
+  require_state
+  local id camera url count columns rows last_row_count last_row_offset
+  local index track column row x_position layout graph stack_inputs
+  local -a ids available_ids urls external_args
+
+  mapfile -t ids < <(jq -r '.cameras[] | select(.online != false) | .id' "$state_file")
+  for id in "${ids[@]}"; do
+    camera=$(camera_json "$id")
+    url=$(jq -r '.streamUrl // empty' <<<"$camera")
+    if [[ -n $url ]]; then
+      available_ids+=("$id")
+      urls+=("$url")
+    fi
+  done
+
+  count=${#urls[@]}
+  if ((count == 0)); then
+    echo "No available cameras" >&2
+    exit 1
+  fi
+  if ((count == 1)); then
+    view_camera "${available_ids[0]}"
+    return
+  fi
+
+  # Camera feeds are 16:9, so a useful grid is taller than it is wide:
+  # 2 cameras use 1x2, 3-4 use 2x2, 5-6 use 2x3, and 7-9 use 3x3.
+  columns=1
+  while ((columns * (columns + 1) < count)); do ((columns += 1)); done
+  rows=$(((count + columns - 1) / columns))
+  last_row_count=$((count % columns))
+  ((last_row_count == 0)) && last_row_count=$columns
+  last_row_offset=$(((columns - last_row_count) * 640 / 2))
+  layout=""
+  graph=""
+  stack_inputs=""
+
+  for ((index = 0; index < count; index += 1)); do
+    track=$((index + 1))
+    column=$((index % columns))
+    row=$((index / columns))
+    x_position=$((column * 640))
+    ((row == rows - 1)) && x_position=$((x_position + last_row_offset))
+    graph+="[vid$track]scale=640:360:force_original_aspect_ratio=decrease,"
+    graph+="pad=640:360:(ow-iw)/2:(oh-ih)/2[cam$track];"
+    stack_inputs+="[cam$track]"
+    [[ -n $layout ]] && layout+="|"
+    layout+="${x_position}_$((row * 360))"
+    if ((index > 0)); then
+      external_args+=("--external-file=${urls[index]}")
+    fi
+  done
+  graph+="${stack_inputs}xstack=inputs=$count:layout=$layout:fill=black[vo]"
+
+  setsid uwsm-app -- mpv \
+    --no-terminal \
+    --force-window=immediate \
+    --profile=low-latency \
+    --autofit-larger=1200x800 \
+    --osd-align-x=center \
+    --osd-align-y=center \
+    --osd-font-size=32 \
+    --osd-msg1='${!time-pos:Loading camera streams…}' \
+    --title="Ring · All cameras" \
+    "${external_args[@]}" \
+    "--lavfi-complex=$graph" \
+    "${urls[0]}" >/dev/null 2>&1 &
+}
+
 authenticate() {
   if [[ ! -f $ring_mqtt_dir/init-ring-mqtt.js ]]; then
     echo "ring-mqtt is not installed. Run: omarchy-ring setup-native" >&2
@@ -192,13 +262,7 @@ capture-event-thumbnail)
   capture_event_thumbnail "${2:-}" "${3:-}"
   ;;
 view-all)
-  require_state
-  mapfile -t ids < <(jq -r '.cameras[].id' "$state_file")
-  if ((${#ids[@]} == 0)); then
-    echo "No cameras discovered" >&2
-    exit 1
-  fi
-  for id in "${ids[@]}"; do view_camera "$id"; done
+  view_all_cameras
   ;;
 list)
   require_state

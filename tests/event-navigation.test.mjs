@@ -35,3 +35,16 @@ test('recorded-event thumbnails are constrained to the private snapshot cache', 
   assert.match(command, /for attempt in 1 2 3/);
   assert.match(command, /capture-event-thumbnail\)/);
 });
+
+test('multi-camera streaming omits cameras reported offline', async () => {
+  const command = await readFile(commandPath, 'utf8');
+
+  assert.match(command, /\.cameras\[\] \| select\(\.online != false\) \| \.id/);
+  assert.match(command, /No available cameras/);
+  assert.match(command, /function view_all_cameras|view_all_cameras\(\)/);
+  assert.match(command, /columns \* \(columns \+ 1\) < count/);
+  assert.match(command, /last_row_offset/);
+  assert.match(command, /xstack=inputs=\$count:layout=\$layout:fill=black\[vo\]/);
+  assert.match(command, /--title="Ring · All cameras"/);
+  assert.match(command, /view-all\)\s*view_all_cameras/);
+});

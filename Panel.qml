@@ -59,6 +59,12 @@ Panel {
     || (cameras.length > 0 ? cameras[0] : null)
   readonly property var selectedEvents: selectedCamera && selectedCamera.recentEvents
     ? selectedCamera.recentEvents : []
+  readonly property int streamableCameraCount: {
+    var count = 0
+    for (var i = 0; i < cameras.length; i++)
+      if (cameras[i].online !== false) count += 1
+    return count
+  }
   readonly property bool selectedCameraOffline: selectedCamera
     && selectedCamera.online === false
   readonly property bool bridgeConnected: bridgeState && bridgeState.connected === true
@@ -528,7 +534,7 @@ Panel {
   }
 
   function openAllLive() {
-    if (cameras.length === 0) return
+    if (streamableCameraCount === 0) return
     stopLive()
     root.controller.hide()
     viewProcess.command = ["omarchy-ring", "view-all"]
@@ -825,7 +831,7 @@ Panel {
             ActionButton {
               label: "Embiggen all"
               outlined: true
-              enabled: root.cameras.length > 0
+              enabled: root.streamableCameraCount > 0
               onTriggered: root.openAllLive()
             }
           }
