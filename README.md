@@ -122,7 +122,9 @@ Advanced users can point `~/.config/omarchy-ring/config.json` at an existing MQT
 
 ## Update
 
-Use the Omarchy plugin manager to update the plugin repository. Backend versions remain pinned, so an upstream release cannot silently change the authentication or streaming contract. A future backend version is adopted only after its version and checksum are reviewed in `scripts/setup-native.sh`.
+Use the Omarchy plugin manager to update the plugin repository. When an update includes new local helpers or services, the panel detects the backend version mismatch and shows **Update backend**. Backend versions remain pinned, so an upstream release cannot silently change the authentication or streaming contract. A future backend version is adopted only after its version and checksum are reviewed in `scripts/setup-native.sh`.
+
+Backend setup deliberately runs npm with the supported system Node.js runtime instead of a shell-specific Node override. It also summarizes current production dependency advisories without automatically rewriting the verified upstream lockfile.
 
 ## Security and privacy
 

@@ -36,7 +36,7 @@ Commands:
   test-notification     Send a clickable test notification
   restart               Restart the Ring services
   logs [service]        Follow logs (bridge, ring-mqtt, or mosquitto)
-  update-backend        Update ring-mqtt to the plugin's pinned version
+  update-backend        Refresh helpers and update ring-mqtt to the pinned version
 EOF
 }
 

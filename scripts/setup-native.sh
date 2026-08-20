@@ -5,6 +5,9 @@ set -euo pipefail
 ring_mqtt_version="v5.9.3"
 ring_mqtt_commit="d28fdbd56a850d57cce2fdf43a438033e78f1e6b"
 go2rtc_version="v1.9.14"
+# Bump this when copied helpers or service contracts change, and keep the
+# matching requiredBackendVersion in Panel.qml in sync.
+backend_version=1
 plugin_id="bitshaker.ring-cameras"
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -16,6 +19,8 @@ lib_dir="$HOME/.local/lib/omarchy-ring"
 bin_dir="$HOME/.local/bin"
 unit_dir="$config_home/systemd/user"
 marker_file="$data_home/omarchy-ring/.installed"
+node_binary="${OMARCHY_RING_NODE_BINARY:-/usr/bin/node}"
+npm_cli="${OMARCHY_RING_NPM_CLI:-/usr/lib/node_modules/npm/bin/npm-cli.js}"
 update=false
 plugin_manager=false
 fresh_install=false
@@ -104,6 +109,63 @@ install_official_packages() {
   fi
 }
 
+verify_runtime() {
+  local node_version node_major
+
+  [[ -x $node_binary ]] || {
+    echo "The supported system Node.js runtime is missing at $node_binary." >&2
+    exit 1
+  }
+  [[ -r $npm_cli ]] || {
+    echo "The system npm CLI is missing at $npm_cli." >&2
+    exit 1
+  }
+
+  node_version=$($node_binary --version)
+  node_major=${node_version#v}
+  node_major=${node_major%%.*}
+  case "$node_major" in
+    20|22|24) ;;
+    *)
+      echo "Unsupported system Node.js version: $node_version." >&2
+      echo "The pinned Ring client supports Node.js 20, 22, or 24." >&2
+      exit 1
+      ;;
+  esac
+  progress "Using supported system Node.js $node_version."
+}
+
+npm_command() {
+  "$node_binary" "$npm_cli" "$@"
+}
+
+audit_dependencies() {
+  local audit_file summary critical high moderate low total
+  audit_file=$(mktemp "$data_home/omarchy-ring/.npm-audit.XXXXXX")
+
+  npm_command --prefix "$ring_dir" audit --omit=dev --json \
+    >"$audit_file" 2>/dev/null || true
+  summary=$(jq -er '
+    .metadata.vulnerabilities
+    | [.critical, .high, .moderate, .low, .total]
+    | @tsv
+  ' "$audit_file" 2>/dev/null) || summary=""
+  rm -f -- "$audit_file"
+
+  if [[ -z $summary ]]; then
+    progress "Dependency audit was unavailable; the verified pinned install will continue."
+    return
+  fi
+
+  IFS=$'\t' read -r critical high moderate low total <<<"$summary"
+  if ((total == 0)); then
+    progress "Dependency audit found no known production advisories."
+  else
+    progress "Dependency audit: $critical critical, $high high, $moderate moderate, $low low production advisories in pinned ring-mqtt $ring_mqtt_version."
+    progress "The plugin will not rewrite upstream's verified dependency lock automatically."
+  fi
+}
+
 install_go2rtc() {
   local asset checksum url temporary
 
@@ -187,7 +249,8 @@ install_ring_mqtt() {
   chmod 755 "$ring_dir/scripts/start-stream.sh" "$ring_dir/scripts/monitor-stream.sh"
 
   progress "Installing pinned ring-mqtt runtime dependencies…"
-  npm --prefix "$ring_dir" ci --omit=dev
+  npm_command --prefix "$ring_dir" ci --omit=dev --no-audit
+  audit_dependencies
 
   if [[ $fresh_install == true || ! -f $ring_dir/config.json ]]; then
     install -m 600 "$lib_dir/ring-mqtt.json" "$ring_dir/config.json"
@@ -208,14 +271,15 @@ start_services() {
     systemctl --user disable --now omarchy-ring-mqtt.service >/dev/null 2>&1 || true
   fi
 
-  printf '{"pluginId":"%s","ringMqtt":"%s","ringMqttCommit":"%s","go2rtc":"%s","managedGo2rtc":%s}\n' \
-    "$plugin_id" "$ring_mqtt_version" "$ring_mqtt_commit" "$go2rtc_version" "$managed_go2rtc" >"$marker_file"
+  printf '{"pluginId":"%s","backendVersion":%s,"ringMqtt":"%s","ringMqttCommit":"%s","go2rtc":"%s","managedGo2rtc":%s}\n' \
+    "$plugin_id" "$backend_version" "$ring_mqtt_version" "$ring_mqtt_commit" "$go2rtc_version" "$managed_go2rtc" >"$marker_file"
   chmod 600 "$marker_file"
   progress "Backend installed. Return to the Ring panel to sign in."
 }
 
 install_support_files
 install_official_packages
+verify_runtime
 install_go2rtc
 install_ring_mqtt
 start_services

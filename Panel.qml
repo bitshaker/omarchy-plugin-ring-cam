@@ -18,8 +18,12 @@ Panel {
   readonly property string installMarkerPath: Quickshell.env("HOME") + "/.local/share/omarchy-ring/.installed"
   readonly property string statePath: Quickshell.env("HOME") + "/.local/state/omarchy-ring/state.json"
   readonly property string authHelperPath: Quickshell.env("HOME") + "/.local/lib/omarchy-ring/auth-helper.mjs"
+  readonly property int requiredBackendVersion: 1
   property var bridgeState: ({ connected: false, cameras: [], lastEvent: null })
   property bool backendInstalled: false
+  property int installedBackendVersion: 0
+  readonly property bool backendUpdateAvailable: backendInstalled
+    && installedBackendVersion < requiredBackendVersion
   property bool setupBusy: false
   property string setupMessage: "Install the private local backend to connect this plugin to Ring."
   property string selectedCameraId: ""
@@ -86,6 +90,7 @@ Panel {
   readonly property string barTooltip: {
     if (parseError !== "") return "Ring Cameras — state error"
     if (!bridgeConnected) return "Ring Cameras — bridge offline"
+    if (backendUpdateAvailable) return "Ring Cameras — backend update available"
     if (cameras.length === 1) return "Ring Cameras — 1 camera"
     return "Ring Cameras — " + cameras.length + " cameras"
   }
@@ -205,6 +210,20 @@ Panel {
     } catch (error) {
       parseError = String(error)
     }
+  }
+
+  function applyInstallMarker(raw) {
+    var marker = ({})
+    try { marker = JSON.parse(String(raw || "{}")) } catch (error) {}
+    var markerVersion = Number(marker.backendVersion || 0)
+    backendInstalled = true
+    installedBackendVersion = isNaN(markerVersion) ? 0 : Math.max(0, markerVersion)
+    setupBusy = false
+    setupMessage = backendUpdateAvailable
+      ? "The Ring plugin was updated and its local backend needs to be refreshed."
+      : "Backend installed. Sign in to Ring to finish setup."
+    reloadState()
+    checkAuthentication()
   }
 
   function reloadState() {
@@ -331,8 +350,14 @@ Panel {
 
   function beginBackendSetup() {
     if (setupProcess.running) return
+    var updating = backendInstalled
+    var command = [pluginDir + "/scripts/setup-native.sh", "--plugin-manager"]
+    if (updating) command.push("--update")
     setupBusy = true
-    setupMessage = "Preparing the local Ring backend…"
+    setupMessage = updating
+      ? "Updating the local Ring backend…"
+      : "Preparing the local Ring backend…"
+    setupProcess.command = command
     setupProcess.running = true
   }
 
@@ -667,14 +692,11 @@ Panel {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: {
-      root.backendInstalled = true
-      root.setupBusy = false
-      root.setupMessage = "Backend installed. Sign in to Ring to finish setup."
-      root.reloadState()
-      root.checkAuthentication()
+    onLoaded: root.applyInstallMarker(text())
+    onLoadFailed: {
+      root.backendInstalled = false
+      root.installedBackendVersion = 0
     }
-    onLoadFailed: root.backendInstalled = false
   }
 
   FileView {
@@ -791,14 +813,13 @@ Panel {
 
   Process {
     id: setupProcess
-    command: [root.pluginDir + "/scripts/setup-native.sh", "--plugin-manager"]
     running: false
     stdout: SplitParser { onRead: function(line) { root.handleSetupOutput(line) } }
     stderr: SplitParser { onRead: function(line) { root.handleSetupOutput(line) } }
     onExited: function(exitCode) {
       root.setupBusy = false
       installMarkerFile.reload()
-      if (exitCode !== 0 && !root.backendInstalled)
+      if (exitCode !== 0)
         root.setupMessage = root.setupMessage + " Setup did not complete; correct the problem and try again."
     }
   }
@@ -920,6 +941,14 @@ Panel {
             ActionButton {
               label: "Refresh"
               onTriggered: root.reloadState()
+            }
+
+            ActionButton {
+              visible: root.backendUpdateAvailable || root.setupBusy
+              label: root.setupBusy ? "Updating…" : "Update backend"
+              outlined: true
+              enabled: !root.setupBusy
+              onTriggered: root.beginBackendSetup()
             }
 
             ActionButton {

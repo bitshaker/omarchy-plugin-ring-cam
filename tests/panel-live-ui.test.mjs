@@ -83,6 +83,16 @@ test("event counts clear per camera once its events are viewed", async () => {
   assert.doesNotMatch(panel, /label: "Events " \+ root\.selectedEvents\.length/);
 });
 
+test("the panel offers to refresh an outdated local backend", async () => {
+  const panel = await readFile(panelPath, "utf8");
+
+  assert.match(panel, /readonly property int requiredBackendVersion: 1/);
+  assert.match(panel, /readonly property bool backendUpdateAvailable: backendInstalled[\s\S]*?installedBackendVersion < requiredBackendVersion/);
+  assert.match(panel, /function applyInstallMarker\(raw\)[\s\S]*?marker\.backendVersion/);
+  assert.match(panel, /label: root\.setupBusy \? "Updating…" : "Update backend"/);
+  assert.match(panel, /if \(updating\) command\.push\("--update"\)/);
+});
+
 test("offline cameras are identified and stalled live streams time out", async () => {
   const panel = await readFile(panelPath, "utf8");
 
