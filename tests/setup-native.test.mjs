@@ -16,7 +16,7 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   const runtimeIndex = setup.lastIndexOf("\nverify_runtime\n");
   const go2rtcIndex = setup.lastIndexOf("\ninstall_go2rtc\n");
   const cloneIndex = setup.indexOf('git clone --branch "$ring_mqtt_version"');
-  const npmIndex = setup.indexOf('npm_command --prefix "$ring_dir" ci --omit=dev --no-audit');
+  const npmIndex = setup.indexOf('npm_command --prefix "$ring_dir" ci --omit=dev --no-audit --ignore-scripts');
   const serviceIndex = setup.lastIndexOf("\nstart_services\n");
   const startFunction = setup.slice(setup.indexOf("start_services()"), serviceIndex);
   const enabledServicesIndex = startFunction.indexOf("systemctl --user enable --now omarchy-ring-bridge.service");
@@ -29,10 +29,10 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /sha256sum --check --status/);
   assert.match(setup, /ring_mqtt_version="v5\.9\.3"/);
   assert.match(setup, /ring_mqtt_commit="d28fdbd56a850d57cce2fdf43a438033e78f1e6b"/);
-  assert.match(setup, /backend_version=1/);
+  assert.match(setup, /backend_version=2/);
   assert.match(setup, /node_binary="\$\{OMARCHY_RING_NODE_BINARY:-\/usr\/bin\/node\}"/);
   assert.match(setup, /20\|22\|24/);
-  assert.match(setup, /npm_command --prefix "\$ring_dir" ci --omit=dev --no-audit/);
+  assert.match(setup, /npm_command --prefix "\$ring_dir" ci --omit=dev --no-audit --ignore-scripts/);
   assert.match(setup, /audit --omit=dev --json/);
   assert.match(setup, /clone_stage=\$\(mktemp -d/);
   assert.match(setup, /mv -- "\$clone_stage" "\$ring_dir"/);
@@ -113,7 +113,7 @@ exit 0
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   const systemctlCalls = await readFile(systemctlLog, "utf8");
   assert.equal(marker.pluginId, "bitshaker.ring-cameras");
-  assert.equal(marker.backendVersion, 1);
+  assert.equal(marker.backendVersion, 2);
   assert.equal(marker.ringMqttCommit, "d28fdbd56a850d57cce2fdf43a438033e78f1e6b");
   assert.equal(marker.managedGo2rtc, false);
   await access(join(home, ".local", "lib", "omarchy-ring", "remove-backend.sh"));

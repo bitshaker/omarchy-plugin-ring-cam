@@ -86,7 +86,7 @@ test("event counts clear per camera once its events are viewed", async () => {
 test("the panel offers to refresh an outdated local backend", async () => {
   const panel = await readFile(panelPath, "utf8");
 
-  assert.match(panel, /readonly property int requiredBackendVersion: 1/);
+  assert.match(panel, /readonly property int requiredBackendVersion: 2/);
   assert.match(panel, /readonly property bool backendUpdateAvailable: backendInstalled[\s\S]*?installedBackendVersion < requiredBackendVersion/);
   assert.match(panel, /function applyInstallMarker\(raw\)[\s\S]*?marker\.backendVersion/);
   assert.match(panel, /label: root\.setupBusy \? "Updating…" : "Update backend"/);

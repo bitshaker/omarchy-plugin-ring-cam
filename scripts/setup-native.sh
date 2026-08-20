@@ -7,7 +7,7 @@ ring_mqtt_commit="d28fdbd56a850d57cce2fdf43a438033e78f1e6b"
 go2rtc_version="v1.9.14"
 # Bump this when copied helpers or service contracts change, and keep the
 # matching requiredBackendVersion in Panel.qml in sync.
-backend_version=1
+backend_version=2
 plugin_id="bitshaker.ring-cameras"
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -249,7 +249,7 @@ install_ring_mqtt() {
   chmod 755 "$ring_dir/scripts/start-stream.sh" "$ring_dir/scripts/monitor-stream.sh"
 
   progress "Installing pinned ring-mqtt runtime dependencies…"
-  npm_command --prefix "$ring_dir" ci --omit=dev --no-audit
+  npm_command --prefix "$ring_dir" ci --omit=dev --no-audit --ignore-scripts
   audit_dependencies
 
   if [[ $fresh_install == true || ! -f $ring_dir/config.json ]]; then
