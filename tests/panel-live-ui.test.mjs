@@ -77,10 +77,21 @@ test("event counts clear per camera once its events are viewed", async () => {
   assert.match(panel, /property var viewedEventIdsByCamera: \(\{\}\)/);
   assert.match(panel, /readonly property int selectedNewEventCount: newEventCount\(selectedCamera\)/);
   assert.match(panel, /function newEventCount\(camera\) \{[\s\S]*?viewed\[identity\] !== true[\s\S]*?return count/);
-  assert.match(panel, /function markSelectedEventsViewed\(\) \{[\s\S]*?next\[String\(selectedCamera\.id\)\] = viewed[\s\S]*?viewedEventIdsByCamera = next/);
+  assert.match(panel, /function markSelectedEventsViewed\(\) \{[\s\S]*?next\[cameraId\] = viewed[\s\S]*?viewedEventIdsByCamera = next/);
   assert.match(panel, /onEventsOpenChanged: \{\s*if \(eventsOpen\) markSelectedEventsViewed\(\)/);
   assert.match(panel, /onSelectedEventsChanged: \{\s*if \(eventsOpen\) markSelectedEventsViewed\(\)/);
   assert.doesNotMatch(panel, /label: "Events " \+ root\.selectedEvents\.length/);
+});
+
+test("viewed event IDs persist atomically under XDG_STATE_HOME", async () => {
+  const panel = await readFile(panelPath, "utf8");
+
+  assert.match(panel, /readonly property string stateHome: Quickshell\.env\("XDG_STATE_HOME"\)/);
+  assert.match(panel, /readonly property string viewedEventsPath: stateHome \+ "\/omarchy-ring\/viewed-events\.json"/);
+  assert.match(panel, /function applyViewedEvents\(raw\)[\s\S]*?parsed\.version === 1[\s\S]*?viewedEventsLoaded = true/);
+  assert.match(panel, /function persistViewedEvents\(\)[\s\S]*?viewedEventsFile\.setText\(JSON\.stringify\(\{ version: 1, cameras: storedCameras \}/);
+  assert.match(panel, /id: viewedEventsFile[\s\S]*?atomicWrites: true[\s\S]*?onLoaded: root\.applyViewedEvents\(text\(\)\)/);
+  assert.match(panel, /if \(!changed\) return[\s\S]*?persistViewedEvents\(\)/);
 });
 
 test("the panel offers to refresh an outdated local backend", async () => {

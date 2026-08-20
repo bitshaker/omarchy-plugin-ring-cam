@@ -58,7 +58,7 @@ The cleanup is deliberately scoped to paths named `omarchy-ring` and the plugin'
 - Select a camera to start its live view inside the panel.
 - Choose **Sound off** on the video to enable audio; closing the panel mutes it again.
 - Cameras reported offline by `ring-mqtt` are labeled before playback; unknown or stale status is protected by a 12-second live-start timeout.
-- Choose **Events** to browse the latest motion and doorbell recordings reported by `ring-mqtt`, plus captured snapshots for up to five events of each type observed by the bridge.
+- Choose **Events** to browse the latest motion and doorbell recordings reported by `ring-mqtt`, plus captured snapshots for up to five events of each type observed by the bridge. Opening a camera's event list clears its new-event count, and that viewed state persists across shell and plugin reloads.
 - Choose **View event** to play a recording in the panel, then **Back to live** to return to the camera.
 - Choose **Embiggen** to move the selected live view into `mpv` and close the panel.
 - Choose **Embiggen all**, or middle-click the icon, to open the available cameras together in one centered `mpv` window and close the panel. The window appears immediately with a loading message while its streams initialize, and cameras reported offline are omitted. The 16:9-aware grid stacks two cameras vertically, uses 2×2 for four, and 2×3 for five or six cameras; incomplete final rows are centered.
@@ -134,6 +134,7 @@ Backend setup deliberately runs npm with the supported system Node.js runtime in
 - The downloaded `go2rtc` executable is pinned and checksum-verified before it is made executable.
 - Ring credentials are passed privately over standard input to the installed helper and are never saved or placed in process arguments.
 - Refresh tokens, plugin state, and cached snapshots are stored in user-only paths.
+- Per-camera viewed-event IDs are stored in `~/.local/state/omarchy-ring/viewed-events.json` (or `$XDG_STATE_HOME/omarchy-ring/`).
 - Cached event snapshots live in `~/.cache/omarchy-ring/snapshots/`.
 - All Ring video still travels through Ring cloud servers. This is not a local-camera conversion.
 - Review the upstream `ring-mqtt`, `ring-client-api`, and `go2rtc` sources before installing them.

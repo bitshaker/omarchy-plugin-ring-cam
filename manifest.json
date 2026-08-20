@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "bitshaker.ring-cameras",
   "name": "Ring Cameras",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "author": "Joe Homs",
   "license": "MIT",
   "description": "Live Ring camera views, recent recorded events, and notifications for the Omarchy bar.",

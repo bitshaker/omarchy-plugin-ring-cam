@@ -16,7 +16,10 @@ Panel {
   readonly property string pluginId: "bitshaker.ring-cameras"
   readonly property string pluginDir: Quickshell.env("HOME") + "/.config/omarchy/plugins/" + pluginId
   readonly property string installMarkerPath: Quickshell.env("HOME") + "/.local/share/omarchy-ring/.installed"
-  readonly property string statePath: Quickshell.env("HOME") + "/.local/state/omarchy-ring/state.json"
+  readonly property string stateHome: Quickshell.env("XDG_STATE_HOME") !== ""
+    ? Quickshell.env("XDG_STATE_HOME") : Quickshell.env("HOME") + "/.local/state"
+  readonly property string statePath: stateHome + "/omarchy-ring/state.json"
+  readonly property string viewedEventsPath: stateHome + "/omarchy-ring/viewed-events.json"
   readonly property string authHelperPath: Quickshell.env("HOME") + "/.local/lib/omarchy-ring/auth-helper.mjs"
   readonly property int requiredBackendVersion: 2
   property var bridgeState: ({ connected: false, cameras: [], lastEvent: null })
@@ -59,6 +62,7 @@ Panel {
   property string pendingEventSelector: ""
   property string pendingEventId: ""
   property var viewedEventIdsByCamera: ({})
+  property bool viewedEventsLoaded: false
   property bool embiggenPending: false
   readonly property color contentForeground: bar ? bar.foreground : Color.foreground
   readonly property color contentUrgent: bar ? bar.urgent : Color.urgent
@@ -135,18 +139,63 @@ Panel {
   }
 
   function markSelectedEventsViewed() {
-    if (!selectedCamera) return
+    if (!selectedCamera || !viewedEventsLoaded) return
     var viewed = ({})
     for (var i = 0; i < selectedEvents.length; i++) {
       var identity = eventIdentity(selectedEvents[i])
       if (identity !== "") viewed[identity] = true
     }
 
+    var cameraId = String(selectedCamera.id)
+    var current = viewedEventIdsByCamera[cameraId] || ({})
+    var changed = false
+    for (var currentId in current)
+      if (viewed[currentId] !== true) changed = true
+    for (var viewedId in viewed)
+      if (current[viewedId] !== true) changed = true
+    if (!changed) return
+
     var next = ({})
-    for (var cameraId in viewedEventIdsByCamera)
-      next[cameraId] = viewedEventIdsByCamera[cameraId]
-    next[String(selectedCamera.id)] = viewed
+    for (var knownCameraId in viewedEventIdsByCamera)
+      next[knownCameraId] = viewedEventIdsByCamera[knownCameraId]
+    if (Object.keys(viewed).length > 0) next[cameraId] = viewed
+    else delete next[cameraId]
     viewedEventIdsByCamera = next
+    persistViewedEvents()
+  }
+
+  function applyViewedEvents(raw) {
+    var parsed = ({})
+    try { parsed = JSON.parse(String(raw || "{}")) } catch (error) {}
+    var storedCameras = parsed && parsed.version === 1
+      && parsed.cameras && typeof parsed.cameras === "object"
+      ? parsed.cameras : ({})
+    var next = ({})
+    for (var cameraId in storedCameras) {
+      var storedIds = storedCameras[cameraId]
+      if (!Array.isArray(storedIds)) continue
+      var viewed = ({})
+      for (var i = 0; i < storedIds.length; i++) {
+        var identity = String(storedIds[i] || "")
+        if (identity !== "") viewed[identity] = true
+      }
+      if (Object.keys(viewed).length > 0) next[String(cameraId)] = viewed
+    }
+    viewedEventIdsByCamera = next
+    viewedEventsLoaded = true
+    if (eventsOpen) Qt.callLater(function() { root.markSelectedEventsViewed() })
+  }
+
+  function persistViewedEvents() {
+    var storedCameras = ({})
+    for (var cameraId in viewedEventIdsByCamera) {
+      var identities = []
+      var viewed = viewedEventIdsByCamera[cameraId] || ({})
+      for (var identity in viewed)
+        if (viewed[identity] === true) identities.push(identity)
+      if (identities.length > 0) storedCameras[cameraId] = identities.sort()
+    }
+    viewedEventsFile.setText(JSON.stringify({ version: 1, cameras: storedCameras }, null, 2) + "\n")
   }
 
   function selectCamera(id) {
@@ -707,6 +756,17 @@ Panel {
     onFileChanged: reload()
     onLoaded: root.applyState(text())
     onLoadFailed: root.parseError = "Waiting for the Ring bridge"
+  }
+
+  FileView {
+    id: viewedEventsFile
+    path: root.viewedEventsPath
+    watchChanges: true
+    atomicWrites: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.applyViewedEvents(text())
+    onLoadFailed: root.applyViewedEvents("")
   }
 
   Timer {
