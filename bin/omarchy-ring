@@ -171,26 +171,80 @@ view_camera() {
 view_all_cameras() {
   require_state
   local id camera url count columns rows last_row_count last_row_offset
-  local index track column row x_position layout graph stack_inputs
-  local -a ids available_ids urls external_args
+  local index track column row x_position layout graph stack_inputs deadline
+  local probe_timeout_seconds="${OMARCHY_RING_PROBE_TIMEOUT_SECONDS:-12}"
+  local probe_handoff_seconds="${OMARCHY_RING_PROBE_HANDOFF_SECONDS:-3}"
+  local -a ids=() candidate_ids=() candidate_urls=() probe_pids=() probe_logs=()
+  local -a responsive=()
+  local -a available_ids=() urls=() external_args=()
+
+  stop_stream_probes() {
+    trap - EXIT INT TERM
+    for index in "${!probe_pids[@]}"; do
+      kill "${probe_pids[index]}" >/dev/null 2>&1 || true
+      wait "${probe_pids[index]}" 2>/dev/null || true
+    done
+    for index in "${!probe_logs[@]}"; do
+      rm -f -- "${probe_logs[index]}"
+    done
+    probe_pids=()
+    probe_logs=()
+  }
 
   mapfile -t ids < <(jq -r '.cameras[] | select(.online != false) | .id' "$state_file")
   for id in "${ids[@]}"; do
     camera=$(camera_json "$id")
     url=$(jq -r '.streamUrl // empty' <<<"$camera")
     if [[ -n $url ]]; then
-      available_ids+=("$id")
-      urls+=("$url")
+      candidate_ids+=("$id")
+      candidate_urls+=("$url")
+    fi
+  done
+
+  # Ring's health metadata can remain positive while a physical camera is
+  # unreachable. Keep successful probes connected until mpv takes over; closing
+  # the last probe first would tear down Ring's on-demand stream between steps.
+  for ((index = 0; index < ${#candidate_urls[@]}; index += 1)); do
+    probe_logs[index]=$(mktemp "${TMPDIR:-/tmp}/omarchy-ring-probe.XXXXXX")
+    ffprobe -v error -rtsp_transport tcp -select_streams v:0 \
+      -show_frames -show_entries frame=media_type \
+      -of default=noprint_wrappers=1:nokey=1 "${candidate_urls[index]}" \
+      >"${probe_logs[index]}" 2>/dev/null &
+    probe_pids[index]=$!
+  done
+  trap stop_stream_probes EXIT INT TERM
+
+  deadline=$((SECONDS + probe_timeout_seconds))
+  while ((SECONDS < deadline)); do
+    count=0
+    for index in "${!candidate_urls[@]}"; do
+      if [[ ${responsive[index]:-false} == true ]] \
+          || grep -q '^video$' "${probe_logs[index]}"; then
+        responsive[index]=true
+        count=$((count + 1))
+      fi
+    done
+    ((count == ${#candidate_urls[@]})) && break
+    sleep 0.2
+  done
+
+  for ((index = 0; index < ${#candidate_urls[@]}; index += 1)); do
+    if [[ ${responsive[index]:-false} == true ]]; then
+      available_ids+=("${candidate_ids[index]}")
+      urls+=("${candidate_urls[index]}")
     fi
   done
 
   count=${#urls[@]}
   if ((count == 0)); then
-    echo "No available cameras" >&2
+    stop_stream_probes
+    echo "No responsive camera streams" >&2
     exit 1
   fi
   if ((count == 1)); then
     view_camera "${available_ids[0]}"
+    sleep "$probe_handoff_seconds"
+    stop_stream_probes
     return
   fi
 
@@ -236,6 +290,8 @@ view_all_cameras() {
     "${external_args[@]}" \
     "--lavfi-complex=$graph" \
     "${urls[0]}" >/dev/null 2>&1 &
+  sleep "$probe_handoff_seconds"
+  stop_stream_probes
 }
 
 authenticate() {

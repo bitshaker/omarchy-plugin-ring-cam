@@ -97,7 +97,7 @@ test("viewed event IDs persist atomically under XDG_STATE_HOME", async () => {
 test("the panel offers to refresh an outdated local backend", async () => {
   const panel = await readFile(panelPath, "utf8");
 
-  assert.match(panel, /readonly property int requiredBackendVersion: 2/);
+  assert.match(panel, /readonly property int requiredBackendVersion: 4/);
   assert.match(panel, /readonly property bool backendUpdateAvailable: backendInstalled[\s\S]*?installedBackendVersion < requiredBackendVersion/);
   assert.match(panel, /function applyInstallMarker\(raw\)[\s\S]*?marker\.backendVersion/);
   assert.match(panel, /label: root\.setupBusy \? "Updating…" : "Update backend"/);
@@ -112,6 +112,19 @@ test("offline cameras are identified and stalled live streams time out", async (
   assert.match(panel, /id: playbackStartTimeout\s*\n\s*interval: 12000/);
   assert.match(panel, /Live video did not start within 12 seconds/);
   assert.match(panel, /root\.liveError !== ""[\s\S]*?"LIVE UNAVAILABLE"/);
+});
+
+test("camera previews require a recent timestamp and are hidden while offline", async () => {
+  const panel = await readFile(panelPath, "utf8");
+  const snapshotFunction = panel.slice(
+    panel.indexOf("function snapshotUrl(camera)"),
+    panel.indexOf("function eventSnapshotUrl(event)")
+  );
+
+  assert.match(snapshotFunction, /camera\.online === false/);
+  assert.match(snapshotFunction, /Date\.parse\(String\(camera\.snapshotUpdatedAt \|\| ""\)\)/);
+  assert.match(snapshotFunction, /if \(!isFinite\(updatedAt\)\) return ""/);
+  assert.match(snapshotFunction, /age < 0 \|\| age >= 3600000/);
 });
 
 test("Embiggen starts mpv before releasing inline playback", async () => {

@@ -7,7 +7,7 @@ ring_mqtt_commit="d28fdbd56a850d57cce2fdf43a438033e78f1e6b"
 go2rtc_version="v1.9.14"
 # Bump this when copied helpers or service contracts change, and keep the
 # matching requiredBackendVersion in Panel.qml in sync.
-backend_version=2
+backend_version=4
 plugin_id="bitshaker.ring-cameras"
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -263,11 +263,14 @@ install_ring_mqtt() {
 start_services() {
   progress "Starting private local Ring services…"
   systemctl --user daemon-reload
-  systemctl --user enable --now omarchy-ring-mosquitto.service
-  systemctl --user enable --now omarchy-ring-bridge.service
+  systemctl --user enable omarchy-ring-mosquitto.service
+  systemctl --user restart omarchy-ring-mosquitto.service
+  systemctl --user enable omarchy-ring-bridge.service
+  systemctl --user restart omarchy-ring-bridge.service
 
   if [[ -s $ring_dir/ring-state.json ]]; then
-    systemctl --user enable --now omarchy-ring-mqtt.service
+    systemctl --user enable omarchy-ring-mqtt.service
+    systemctl --user restart omarchy-ring-mqtt.service
   else
     systemctl --user disable --now omarchy-ring-mqtt.service >/dev/null 2>&1 || true
   fi

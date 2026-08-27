@@ -68,6 +68,7 @@ function cameraFor(id, locationId = '') {
       streamUrl: buildStreamUrl(id, '', config),
       eventStreamUrl: buildEventStreamUrl(id, '', config),
       snapshotPath: join(snapshotDir, `${id}.jpg`),
+      snapshotUpdatedAt: '',
       lastEvent: null,
       recentEvents: [],
       eventSelection: { selector: '', eventId: '', status: 'idle', revision: 0, updatedAt: '' }
@@ -100,6 +101,15 @@ async function loadPreviousState() {
       camera.streamUrl = buildStreamUrl(camera.id, saved.streamUrl, config);
       camera.eventStreamUrl = buildEventStreamUrl(camera.id, camera.streamUrl, config);
       camera.snapshotPath = saved.snapshotPath || camera.snapshotPath;
+      const savedSnapshotTime = Date.parse(saved.snapshotUpdatedAt || '');
+      camera.snapshotUpdatedAt = Number.isFinite(savedSnapshotTime)
+        ? new Date(savedSnapshotTime).toISOString() : '';
+      if (!camera.snapshotUpdatedAt) {
+        try {
+          const snapshot = await stat(camera.snapshotPath);
+          if (snapshot.size > 0) camera.snapshotUpdatedAt = snapshot.mtime.toISOString();
+        } catch {}
+      }
       camera.lastEvent = saved.lastEvent || null;
       camera.recentEvents = Array.isArray(saved.recentEvents) ? saved.recentEvents : [];
       camera.eventSelection = saved.eventSelection && typeof saved.eventSelection === 'object'
@@ -314,6 +324,7 @@ function captureSnapshot(camera, event) {
       await writeFile(temporary, image, { mode: 0o600 });
       await rename(temporary, target);
     }
+    camera.snapshotUpdatedAt = new Date().toISOString();
     await writeState();
   });
 }

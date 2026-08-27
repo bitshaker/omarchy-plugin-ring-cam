@@ -21,7 +21,7 @@ Panel {
   readonly property string statePath: stateHome + "/omarchy-ring/state.json"
   readonly property string viewedEventsPath: stateHome + "/omarchy-ring/viewed-events.json"
   readonly property string authHelperPath: Quickshell.env("HOME") + "/.local/lib/omarchy-ring/auth-helper.mjs"
-  readonly property int requiredBackendVersion: 2
+  readonly property int requiredBackendVersion: 4
   property var bridgeState: ({ connected: false, cameras: [], lastEvent: null })
   property bool backendInstalled: false
   property int installedBackendVersion: 0
@@ -700,7 +700,11 @@ Panel {
   }
 
   function snapshotUrl(camera) {
-    if (!camera || !camera.snapshotPath) return ""
+    if (!camera || !camera.snapshotPath || camera.online === false) return ""
+    var updatedAt = Date.parse(String(camera.snapshotUpdatedAt || ""))
+    if (!isFinite(updatedAt)) return ""
+    var age = Date.now() - updatedAt
+    if (age < 0 || age >= 3600000) return ""
     return "file://" + encodeURI(String(camera.snapshotPath)) + "?v=" + revision
   }
 

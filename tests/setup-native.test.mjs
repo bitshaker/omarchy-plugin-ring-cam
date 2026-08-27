@@ -29,7 +29,7 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /sha256sum --check --status/);
   assert.match(setup, /ring_mqtt_version="v5\.9\.3"/);
   assert.match(setup, /ring_mqtt_commit="d28fdbd56a850d57cce2fdf43a438033e78f1e6b"/);
-  assert.match(setup, /backend_version=2/);
+  assert.match(setup, /backend_version=4/);
   assert.match(setup, /node_binary="\$\{OMARCHY_RING_NODE_BINARY:-\/usr\/bin\/node\}"/);
   assert.match(setup, /20\|22\|24/);
   assert.match(setup, /npm_command --prefix "\$ring_dir" ci --omit=dev --no-audit --ignore-scripts/);
@@ -120,15 +120,17 @@ exit 0
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   const systemctlCalls = await readFile(systemctlLog, "utf8");
   assert.equal(marker.pluginId, "bitshaker.ring-cameras");
-  assert.equal(marker.backendVersion, 2);
+  assert.equal(marker.backendVersion, 4);
   assert.equal(marker.ringMqttCommit, "d28fdbd56a850d57cce2fdf43a438033e78f1e6b");
   assert.equal(marker.managedGo2rtc, false);
   await access(join(home, ".local", "lib", "omarchy-ring", "remove-backend.sh"));
   await access(join(config, "systemd", "user", "omarchy-ring-cleanup.path"));
   await access(join(config, "omarchy-ring", "config.json"));
   assert.match(systemctlCalls, /enable --now omarchy-ring-cleanup\.path/);
-  assert.match(systemctlCalls, /enable --now omarchy-ring-mosquitto\.service/);
-  assert.match(systemctlCalls, /enable --now omarchy-ring-bridge\.service/);
+  assert.match(systemctlCalls, /enable omarchy-ring-mosquitto\.service/);
+  assert.match(systemctlCalls, /restart omarchy-ring-mosquitto\.service/);
+  assert.match(systemctlCalls, /enable omarchy-ring-bridge\.service/);
+  assert.match(systemctlCalls, /restart omarchy-ring-bridge\.service/);
 });
 
 test("manager setup rejects an unsupported system Node.js runtime", async () => {

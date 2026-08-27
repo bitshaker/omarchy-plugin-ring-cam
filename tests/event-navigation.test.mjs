@@ -40,7 +40,10 @@ test('multi-camera streaming omits cameras reported offline', async () => {
   const command = await readFile(commandPath, 'utf8');
 
   assert.match(command, /\.cameras\[\] \| select\(\.online != false\) \| \.id/);
-  assert.match(command, /No available cameras/);
+  assert.match(command, /No responsive camera streams/);
+  assert.match(command, /ffprobe -v error -rtsp_transport tcp/);
+  assert.match(command, /-show_frames -show_entries frame=media_type/);
+  assert.match(command, /sleep "\$probe_handoff_seconds"[\s\S]*?stop_stream_probes/);
   assert.match(command, /function view_all_cameras|view_all_cameras\(\)/);
   assert.match(command, /columns \* \(columns \+ 1\) < count/);
   assert.match(command, /last_row_offset/);

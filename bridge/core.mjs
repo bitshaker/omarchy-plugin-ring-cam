@@ -196,6 +196,7 @@ export function publicCamera(camera) {
     streamUrl: camera.streamUrl || '',
     eventStreamUrl: camera.eventStreamUrl || '',
     snapshotPath: camera.snapshotPath || '',
+    snapshotUpdatedAt: camera.snapshotUpdatedAt || '',
     lastEvent: camera.lastEvent || null,
     recentEvents: Array.isArray(camera.recentEvents) ? camera.recentEvents : [],
     eventSelection: camera.eventSelection && typeof camera.eventSelection === 'object'

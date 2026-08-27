@@ -191,6 +191,7 @@ test('public state excludes internal fields', () => {
     streamUrl: '',
     eventStreamUrl: '',
     snapshotPath: '',
+    snapshotUpdatedAt: '',
     lastEvent: null,
     recentEvents: [],
     eventSelection: { selector: '', eventId: '', status: 'idle', revision: 0, updatedAt: '' }

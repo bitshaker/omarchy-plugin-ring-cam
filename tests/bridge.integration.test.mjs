@@ -113,6 +113,11 @@ printf '%s\\n' "$*" >>"$NOTIFY_LOG"
   const snapshot = await waitFor(() => readFile(join(cacheDir, 'omarchy-ring', 'snapshots', 'cam12345.jpg')));
   assert.equal(snapshot[0], 0xff);
   assert.equal(snapshot[1], 0xd8);
+  const stateWithSnapshot = await waitFor(async () => {
+    const current = JSON.parse(await readFile(statePath, 'utf8'));
+    return current.cameras[0].snapshotUpdatedAt ? current : null;
+  });
+  assert.ok(Date.now() - Date.parse(stateWithSnapshot.cameras[0].snapshotUpdatedAt) < 60_000);
 
   const eventSnapshot = await waitFor(async () => {
     const current = JSON.parse(await readFile(statePath, 'utf8'));

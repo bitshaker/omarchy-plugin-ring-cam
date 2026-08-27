@@ -30,13 +30,29 @@ async function runViewAll(cameras) {
   const fakeUwsm = join(fakeBin, 'uwsm-app');
   await writeFile(fakeUwsm, '#!/bin/bash\nprintf \'%s\\n\' "$@" >"$VIEW_LOG"\n');
   await chmod(fakeUwsm, 0o755);
+  const fakeFfprobe = join(fakeBin, 'ffprobe');
+  await writeFile(fakeFfprobe, `#!/bin/bash
+url="\${!#}"
+if [[ "|$RESPONSIVE_URLS|" == *"|$url|"* ]]; then
+  printf 'video\\n'
+  exit 0
+fi
+exit 1
+`);
+  await chmod(fakeFfprobe, 0o755);
 
   await executeFile(commandPath, ['view-all'], {
     env: {
       ...process.env,
       PATH: `${fakeBin}:${process.env.PATH}`,
       XDG_STATE_HOME: join(root, 'state'),
-      VIEW_LOG: viewLog
+      VIEW_LOG: viewLog,
+      OMARCHY_RING_PROBE_TIMEOUT_SECONDS: '1',
+      OMARCHY_RING_PROBE_HANDOFF_SECONDS: '0',
+      RESPONSIVE_URLS: cameras
+        .filter(camera => camera.probeResponsive !== false)
+        .map(camera => camera.streamUrl)
+        .join('|')
     }
   });
 
@@ -72,4 +88,27 @@ test('view-all centers the incomplete row in a five-camera 2x3 grid', async () =
 
   assert.match(args,
     /xstack=inputs=5:layout=0_0\|640_0\|0_360\|640_360\|320_720:fill=black\[vo\]/);
+});
+
+test('view-all skips a camera that reports online but has no responsive stream', async () => {
+  const args = await runViewAll([
+    {
+      id: 'bird',
+      name: 'Bird!!!',
+      online: true,
+      streamUrl: 'rtsp://camera/bird',
+      probeResponsive: false
+    },
+    {
+      id: 'front',
+      name: 'Front Door',
+      online: true,
+      streamUrl: 'rtsp://camera/front'
+    }
+  ]);
+
+  assert.match(args, /--title=Ring · Front Door/);
+  assert.match(args, /rtsp:\/\/camera\/front/);
+  assert.doesNotMatch(args, /rtsp:\/\/camera\/bird/);
+  assert.doesNotMatch(args, /--lavfi-complex/);
 });
