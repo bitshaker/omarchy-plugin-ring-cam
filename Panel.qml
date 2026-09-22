@@ -21,7 +21,8 @@ Panel {
   readonly property string statePath: stateHome + "/omarchy-ring/state.json"
   readonly property string viewedEventsPath: stateHome + "/omarchy-ring/viewed-events.json"
   readonly property string authHelperPath: Quickshell.env("HOME") + "/.local/lib/omarchy-ring/auth-helper.mjs"
-  readonly property int requiredBackendVersion: 4
+  readonly property string nodeBinary: Quickshell.env("HOME") + "/.local/bin/omarchy-ring-node"
+  readonly property int requiredBackendVersion: 5
   property var bridgeState: ({ connected: false, cameras: [], lastEvent: null })
   property bool backendInstalled: false
   property int installedBackendVersion: 0
@@ -920,7 +921,7 @@ Panel {
 
   Process {
     id: authStatusProcess
-    command: ["/usr/bin/node", root.authHelperPath, "status"]
+    command: [root.nodeBinary, root.authHelperPath, "status"]
     running: false
     stdout: SplitParser { onRead: function(line) { root.handleAuthMessage(line) } }
     onExited: function(exitCode) {
@@ -933,7 +934,7 @@ Panel {
 
   Process {
     id: authProcess
-    command: ["/usr/bin/node", root.authHelperPath]
+    command: [root.nodeBinary, root.authHelperPath]
     running: false
     stdinEnabled: true
     stdout: SplitParser { onRead: function(line) { root.handleAuthMessage(line) } }

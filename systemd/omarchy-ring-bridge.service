@@ -6,7 +6,7 @@ Before=omarchy-ring-mqtt.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/node %h/.local/lib/omarchy-ring/bridge.mjs
+ExecStart=%h/.local/bin/omarchy-ring-node %h/.local/lib/omarchy-ring/bridge.mjs
 Restart=on-failure
 RestartSec=4
 NoNewPrivileges=true

@@ -97,7 +97,9 @@ test("viewed event IDs persist atomically under XDG_STATE_HOME", async () => {
 test("the panel offers to refresh an outdated local backend", async () => {
   const panel = await readFile(panelPath, "utf8");
 
-  assert.match(panel, /readonly property int requiredBackendVersion: 4/);
+  assert.match(panel, /readonly property int requiredBackendVersion: 5/);
+  assert.match(panel, /readonly property string nodeBinary: Quickshell\.env\("HOME"\) \+ "\/\.local\/bin\/omarchy-ring-node"/);
+  assert.doesNotMatch(panel, /"\/usr\/bin\/node"/, "the panel must use the runtime shim, not a hardcoded system Node.js");
   assert.match(panel, /readonly property bool backendUpdateAvailable: backendInstalled[\s\S]*?installedBackendVersion < requiredBackendVersion/);
   assert.match(panel, /function applyInstallMarker\(raw\)[\s\S]*?marker\.backendVersion/);
   assert.match(panel, /label: root\.setupBusy \? "Updating…" : "Update backend"/);
