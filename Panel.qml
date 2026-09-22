@@ -21,7 +21,7 @@ Panel {
   readonly property string statePath: stateHome + "/omarchy-ring/state.json"
   readonly property string viewedEventsPath: stateHome + "/omarchy-ring/viewed-events.json"
   readonly property string authHelperPath: Quickshell.env("HOME") + "/.local/lib/omarchy-ring/auth-helper.mjs"
-  readonly property int requiredBackendVersion: 4
+  readonly property int requiredBackendVersion: 5
   property var bridgeState: ({ connected: false, cameras: [], lastEvent: null })
   property bool backendInstalled: false
   property int installedBackendVersion: 0

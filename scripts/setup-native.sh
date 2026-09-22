@@ -2,12 +2,12 @@
 
 set -euo pipefail
 
-ring_mqtt_version="v5.9.3"
-ring_mqtt_commit="d28fdbd56a850d57cce2fdf43a438033e78f1e6b"
+ring_mqtt_version="v5.10.0-dev"
+ring_mqtt_commit="6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1"
 go2rtc_version="v1.9.14"
 # Bump this when copied helpers or service contracts change, and keep the
 # matching requiredBackendVersion in Panel.qml in sync.
-backend_version=4
+backend_version=5
 plugin_id="bitshaker.ring-cameras"
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -203,6 +203,27 @@ install_go2rtc() {
   trap - RETURN
 }
 
+install_streaming_helper() {
+  local asset
+
+  case "$(uname -m)" in
+    x86_64) asset="ringstream_linux_amd64" ;;
+    aarch64) asset="ringstream_linux_arm64" ;;
+    *)
+      echo "Unsupported architecture for the ring-mqtt streaming helper: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+
+  [[ -f $ring_dir/ringstream/bin/$asset ]] || {
+    echo "The verified ring-mqtt checkout does not contain $asset." >&2
+    exit 1
+  }
+
+  progress "Installing the ring-mqtt streaming helper…"
+  install -m 755 "$ring_dir/ringstream/bin/$asset" "$ring_dir/ringstream/ringstream"
+}
+
 install_ring_mqtt() {
   local clone_stage resolved_commit
 
@@ -247,11 +268,11 @@ install_ring_mqtt() {
   git -C "$ring_dir" config core.fileMode false
   mkdir -p "$ring_dir/config"
   chmod 700 "$ring_dir/config"
-  chmod 755 "$ring_dir/scripts/start-stream.sh" "$ring_dir/scripts/monitor-stream.sh"
 
   progress "Installing pinned ring-mqtt runtime dependencies…"
   npm_command --prefix "$ring_dir" ci --omit=dev --no-audit --ignore-scripts
   audit_dependencies
+  install_streaming_helper
 
   if [[ $fresh_install == true || ! -f $ring_dir/config.json ]]; then
     install -m 600 "$lib_dir/ring-mqtt.json" "$ring_dir/config.json"

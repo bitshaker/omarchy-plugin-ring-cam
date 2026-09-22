@@ -26,7 +26,7 @@ Find **Ring Cameras** in the Omarchy plugin manager, then install and enable it 
 
 Open the new Ring icon and choose **Install backend**. The panel shows setup progress and, only when system packages are missing, opens Omarchy's graphical system-authentication prompt. You do not need to type or run a terminal command.
 
-The one-time setup installs official Arch packages (`git`, `curl`, `nodejs-lts-jod`, `npm`, `mosquitto`, `jq`, `mpv`, `ffmpeg`, and `qt6-multimedia`). It downloads the pinned upstream `go2rtc` 1.9.14 binary for the current architecture over HTTPS and verifies its published SHA-256 checksum before installing it for the current user. It also installs upstream `ring-mqtt` 5.9.3 under `~/.local/share/omarchy-ring/` and verifies the checkout against its immutable release commit before running `npm ci`.
+The one-time setup installs official Arch packages (`git`, `curl`, `nodejs-lts-jod`, `npm`, `mosquitto`, `jq`, `mpv`, `ffmpeg`, and `qt6-multimedia`). It downloads the pinned upstream `go2rtc` 1.9.14 binary for the current architecture over HTTPS and verifies its published SHA-256 checksum before installing it for the current user. It also installs upstream `ring-mqtt` 5.10.0 under `~/.local/share/omarchy-ring/` and verifies the checkout against an immutable commit before running `npm ci`. The streaming helper that 5.10.0 uses ships inside that verified checkout, so no extra download is needed.
 
 After native setup, open the Ring icon in the bar and sign in there. The panel handles Ring's 2FA challenge and keeps any error visible so you can correct it without reopening a terminal. `omarchy-ring authenticate` opens the same sign-in panel.
 

@@ -27,9 +27,9 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /go2rtc_version="v1\.9\.14"/);
   assert.match(setup, /32d616af226bd731678ffde328b94cfb94e30339bfefc469cfb76323144615a6/);
   assert.match(setup, /sha256sum --check --status/);
-  assert.match(setup, /ring_mqtt_version="v5\.9\.3"/);
-  assert.match(setup, /ring_mqtt_commit="d28fdbd56a850d57cce2fdf43a438033e78f1e6b"/);
-  assert.match(setup, /backend_version=4/);
+  assert.match(setup, /ring_mqtt_version="v5\.10\.0-dev"/);
+  assert.match(setup, /ring_mqtt_commit="6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1"/);
+  assert.match(setup, /backend_version=5/);
   assert.match(setup, /node_binary="\$\{OMARCHY_RING_NODE_BINARY:-\/usr\/bin\/node\}"/);
   assert.match(setup, /20\|22\|24/);
   assert.match(setup, /npm_command --prefix "\$ring_dir" ci --omit=dev --no-audit --ignore-scripts/);
@@ -46,8 +46,9 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /resolved_commit != "\$ring_mqtt_commit"/);
   assert.match(setup, /systemctl --user enable --now omarchy-ring-cleanup\.path/);
   assert.match(setup, /chmod 700 "\$ring_dir\/config"/);
-  assert.match(setup, /"\$ring_dir\/scripts\/start-stream\.sh"/);
-  assert.match(setup, /"\$ring_dir\/scripts\/monitor-stream\.sh"/);
+  assert.match(setup, /install -m 755 "\$ring_dir\/ringstream\/bin\/\$asset" "\$ring_dir\/ringstream\/ringstream"/);
+  assert.doesNotMatch(setup, /start-stream\.sh|monitor-stream\.sh/,
+    "ring-mqtt 5.10.0 removed the go2rtc exec source and its shell scripts");
 
   assert.ok(supportIndex >= 0 && supportIndex < packageIndex);
   assert.ok(packageIndex < runtimeIndex);
@@ -89,13 +90,13 @@ if [[ $1 == -C && $3 == init ]]; then
   mkdir -p "$2/.git"
 fi
 if [[ $1 == -C && $3 == checkout ]]; then
-  mkdir -p "$2/scripts"
+  mkdir -p "$2/ringstream/bin"
   printf '{}\\n' >"$2/config.json"
-  printf '#!/bin/sh\\n' >"$2/scripts/start-stream.sh"
-  printf '#!/bin/sh\\n' >"$2/scripts/monitor-stream.sh"
+  printf 'helper\\n' >"$2/ringstream/bin/ringstream_linux_amd64"
+  printf 'helper\\n' >"$2/ringstream/bin/ringstream_linux_arm64"
 fi
 if [[ $1 == -C && $3 == rev-parse ]]; then
-  printf '%s\\n' d28fdbd56a850d57cce2fdf43a438033e78f1e6b
+  printf '%s\\n' 6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1
 fi
 exit 0
 `);
@@ -120,8 +121,8 @@ exit 0
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   const systemctlCalls = await readFile(systemctlLog, "utf8");
   assert.equal(marker.pluginId, "bitshaker.ring-cameras");
-  assert.equal(marker.backendVersion, 4);
-  assert.equal(marker.ringMqttCommit, "d28fdbd56a850d57cce2fdf43a438033e78f1e6b");
+  assert.equal(marker.backendVersion, 5);
+  assert.equal(marker.ringMqttCommit, "6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1");
   assert.equal(marker.managedGo2rtc, false);
   await access(join(home, ".local", "lib", "omarchy-ring", "remove-backend.sh"));
   await access(join(config, "systemd", "user", "omarchy-ring-cleanup.path"));
