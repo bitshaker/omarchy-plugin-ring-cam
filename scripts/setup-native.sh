@@ -147,7 +147,7 @@ install_node() (
   temporary=$(mktemp "$data_home/omarchy-ring/.node.XXXXXX")
   stage=$(mktemp -d "$data_home/omarchy-ring/.node-stage.XXXXXX")
   trap 'rm -rf -- "$temporary" "$stage"' EXIT
-  curl --fail --location --proto '=https' --tlsv1.2 "$url" --output "$temporary"
+  bash "$source_dir/scripts/download-archive.sh" "$url" "$temporary" "$((48 * 1024 * 1024))"
   printf '%s  %s\n' "$checksum" "$temporary" | sha256sum --check --status || {
     echo "The downloaded Node.js checksum did not match; refusing to install it." >&2
     exit 1
