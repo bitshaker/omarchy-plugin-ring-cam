@@ -3,18 +3,20 @@ import QtMultimedia
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 Panel {
   id: root
-  moduleName: "bitshaker.ring-cameras"
+  moduleName: "bitshaker.ring-cam"
   manageIpc: false
 
   property var anchorItem: null
   property var hostWidget: null
   readonly property var barIdentity: hostWidget || root
-  readonly property string pluginId: "bitshaker.ring-cameras"
-  readonly property string pluginDir: Quickshell.env("HOME") + "/.config/omarchy/plugins/" + pluginId
+  // An in-place update can leave the checkout under its original directory name.
+  readonly property string setupScript: decodeURIComponent(
+    Qt.resolvedUrl("scripts/setup-native.sh").toString().replace(/^file:\/\//, ""))
   readonly property string installMarkerPath: Quickshell.env("HOME") + "/.local/share/omarchy-ring/.installed"
   readonly property string stateHome: Quickshell.env("XDG_STATE_HOME") !== ""
     ? Quickshell.env("XDG_STATE_HOME") : Quickshell.env("HOME") + "/.local/state"
@@ -22,7 +24,7 @@ Panel {
   readonly property string viewedEventsPath: stateHome + "/omarchy-ring/viewed-events.json"
   readonly property string authHelperPath: Quickshell.env("HOME") + "/.local/lib/omarchy-ring/auth-helper.mjs"
   readonly property string nodeBinary: Quickshell.env("HOME") + "/.local/bin/omarchy-ring-node"
-  readonly property int requiredBackendVersion: 5
+  readonly property int requiredBackendVersion: 6
   property var bridgeState: ({ connected: false, cameras: [], lastEvent: null })
   property bool backendInstalled: false
   property int installedBackendVersion: 0
@@ -65,11 +67,11 @@ Panel {
   property var viewedEventIdsByCamera: ({})
   property bool viewedEventsLoaded: false
   property bool embiggenPending: false
-  readonly property color contentForeground: bar ? bar.foreground : Color.foreground
-  readonly property color contentUrgent: bar ? bar.urgent : Color.urgent
+  readonly property color contentForeground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color contentUrgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color contentSurface: Util.alpha(contentForeground, 0.08)
 
-  readonly property var cameras: bridgeState && bridgeState.cameras
+  readonly property var cameras: bridgeState && Array.isArray(bridgeState.cameras)
     ? bridgeState.cameras : []
   readonly property var selectedCamera: cameraById(selectedCameraId)
     || (cameras.length > 0 ? cameras[0] : null)
@@ -411,7 +413,7 @@ Panel {
   function beginBackendSetup() {
     if (setupProcess.running) return
     var updating = backendInstalled
-    var command = [pluginDir + "/scripts/setup-native.sh", "--plugin-manager"]
+    var command = [setupScript, "--plugin-manager"]
     if (updating) command.push("--update")
     setupBusy = true
     setupMessage = updating
@@ -1008,9 +1010,10 @@ Panel {
           spacing: Style.space(8)
 
           Text {
+            textFormat: Text.PlainText
             width: parent.width - headerActions.width - parent.spacing
             text: "RING CAMERAS"
-            color: root.bar ? root.bar.foreground : Color.foreground
+            color: root.bar ? root.bar.foreground : Commons.Color.foreground
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.subtitle
             font.bold: true
@@ -1072,6 +1075,7 @@ Panel {
             spacing: Style.space(10)
 
             Text {
+              textFormat: Text.PlainText
               width: parent.width
               text: "FINISH SETTING UP RING CAMERAS"
               color: root.contentForeground
@@ -1081,6 +1085,7 @@ Panel {
             }
 
             Text {
+              textFormat: Text.PlainText
               width: parent.width
               text: "This one-time step installs the local, user-owned Ring bridge and its media dependencies. A graphical system authentication prompt may appear. Ring credentials are entered here later and are never passed on the command line."
               color: root.contentForeground
@@ -1091,9 +1096,10 @@ Panel {
             }
 
             Text {
+              textFormat: Text.PlainText
               width: parent.width
               text: root.setupMessage
-              color: root.setupBusy ? Color.accent : root.contentForeground
+              color: root.setupBusy ? Commons.Color.accent : root.contentForeground
               wrapMode: Text.Wrap
               font.family: root.bar ? root.bar.fontFamily : Style.font.family
               font.pixelSize: Style.font.body
@@ -1124,6 +1130,7 @@ Panel {
             spacing: Style.space(8)
 
             Text {
+              textFormat: Text.PlainText
               width: parent.width
               text: root.authStage === "code"
                 ? "VERIFY YOUR RING ACCOUNT"
@@ -1135,6 +1142,7 @@ Panel {
             }
 
             Text {
+              textFormat: Text.PlainText
               width: parent.width
               visible: root.authStage !== "success"
               text: root.authStage === "code"
@@ -1191,10 +1199,11 @@ Panel {
             }
 
             Text {
+              textFormat: Text.PlainText
               width: parent.width
               visible: root.authMessage !== ""
               text: root.authMessage
-              color: root.authStage === "success" ? Color.accent : root.contentForeground
+              color: root.authStage === "success" ? Commons.Color.accent : root.contentForeground
               wrapMode: Text.Wrap
               font.family: root.bar ? root.bar.fontFamily : Style.font.family
               font.pixelSize: Style.font.body
@@ -1240,6 +1249,7 @@ Panel {
             spacing: Style.space(6)
 
             Text {
+              textFormat: Text.PlainText
               anchors.verticalCenter: parent.verticalCenter
               text: "CAMERAS"
               color: root.contentForeground
@@ -1257,16 +1267,17 @@ Panel {
                 width: Math.max(Style.space(82), cameraName.implicitWidth + Style.space(18))
                 height: Style.space(30)
                 radius: 0
-                color: selected ? Color.accent : "transparent"
+                color: selected ? Commons.Color.accent : "transparent"
                 border.width: selected ? 0 : 1
-                border.color: Color.accent
+                border.color: Commons.Color.accent
 
                 Text {
+                  textFormat: Text.PlainText
                   id: cameraName
                   anchors.centerIn: parent
                   text: String(parent.modelData.name)
                     + (parent.modelData.online === false ? " · OFFLINE" : "")
-                  color: parent.selected ? Color.background : root.contentForeground
+                  color: parent.selected ? Commons.Color.background : root.contentForeground
                   opacity: parent.modelData.online === false ? 0.62 : 1
                   font.family: root.bar ? root.bar.fontFamily : Style.font.family
                   font.pixelSize: Style.font.body
@@ -1296,8 +1307,8 @@ Panel {
               visible: root.liveActive || root.eventActive
               iconText: root.soundEnabled ? "\uf028" : "\ueee8"
               tooltipText: root.soundEnabled ? "Mute camera audio" : "Play camera audio"
-              foreground: root.soundEnabled ? Color.accent : root.contentForeground
-              hoverColor: Color.accent
+              foreground: root.soundEnabled ? Commons.Color.accent : root.contentForeground
+              hoverColor: Commons.Color.accent
               bordered: true
               size: Style.space(30)
               enabled: root.liveError === "" && root.eventError === ""
@@ -1305,6 +1316,7 @@ Panel {
             }
 
             Text {
+              textFormat: Text.PlainText
               width: parent.width - (soundToggleButton.visible
                 ? soundToggleButton.width + parent.spacing : 0)
               anchors.verticalCenter: parent.verticalCenter
@@ -1317,7 +1329,7 @@ Panel {
                     : (root.liveLoading ? "STARTING LIVE…" : (root.liveActive ? "● LIVE" : "STATUS UNKNOWN"))))
               color: root.selectedCameraOffline || root.liveError !== ""
                 ? root.contentUrgent
-                : (root.eventActive ? root.contentForeground : Color.accent)
+                : (root.eventActive ? root.contentForeground : Commons.Color.accent)
               opacity: root.eventActive ? 0.72 : 1
               font.family: root.bar ? root.bar.fontFamily : Style.font.family
               font.pixelSize: Style.font.body
@@ -1418,6 +1430,7 @@ Panel {
             }
 
             Text {
+              textFormat: Text.PlainText
               anchors.centerIn: parent
               visible: root.liveActive || root.eventActive
                 ? (root.liveLoading || root.eventLoading || root.liveError !== ""
@@ -1450,7 +1463,7 @@ Panel {
             radius: 0
             color: root.contentSurface
             border.width: 1
-            border.color: Color.accent
+            border.color: Commons.Color.accent
 
             Row {
               id: eventsHeader
@@ -1461,6 +1474,7 @@ Panel {
               spacing: Style.space(6)
 
               Text {
+                textFormat: Text.PlainText
                 width: parent.width - closeEvents.width - parent.spacing
                 anchors.verticalCenter: parent.verticalCenter
                 text: "RECENT EVENTS"
@@ -1479,6 +1493,7 @@ Panel {
             }
 
             Text {
+              textFormat: Text.PlainText
               anchors.centerIn: parent
               visible: root.selectedEvents.length === 0
               width: parent.width - Style.space(24)
@@ -1514,9 +1529,9 @@ Panel {
                     width: eventList.width
                     height: Style.space(76)
                     radius: 0
-                    color: selected ? Util.alpha(Color.accent, 0.12) : "transparent"
+                    color: selected ? Util.alpha(Commons.Color.accent, 0.12) : "transparent"
                     border.width: 1
-                    border.color: selected ? Color.accent : Util.alpha(root.contentForeground, 0.22)
+                    border.color: selected ? Commons.Color.accent : Util.alpha(root.contentForeground, 0.22)
 
                     Image {
                       id: eventThumbnail
@@ -1541,6 +1556,7 @@ Panel {
                       spacing: Style.space(3)
 
                       Text {
+                        textFormat: Text.PlainText
                         width: parent.width
                         text: root.eventTitle(modelData)
                         color: root.contentForeground
@@ -1550,9 +1566,10 @@ Panel {
                       }
 
                       Text {
+                        textFormat: Text.PlainText
                         width: parent.width
                         text: root.eventTime(modelData)
-                        color: Color.accent
+                        color: Commons.Color.accent
                         font.family: root.bar ? root.bar.fontFamily : Style.font.family
                         font.pixelSize: Style.font.body
                         opacity: 0.78
@@ -1587,19 +1604,20 @@ Panel {
     height: Style.space(30)
     radius: 0
     color: enabled
-      ? (outlined ? "transparent" : Color.accent)
+      ? (outlined ? "transparent" : Commons.Color.accent)
       : root.contentSurface
     border.width: outlined ? 1 : 0
-    border.color: Color.accent
+    border.color: Commons.Color.accent
     opacity: enabled ? 1 : 0.45
 
     Text {
+      textFormat: Text.PlainText
       id: actionText
       anchors.centerIn: parent
       text: action.label
       color: action.enabled
-        ? (action.outlined ? root.contentForeground : Color.background)
-        : Color.foreground
+        ? (action.outlined ? root.contentForeground : Commons.Color.background)
+        : Commons.Color.foreground
       font.family: root.bar ? root.bar.fontFamily : Style.font.family
       font.pixelSize: Style.font.body
       font.bold: true

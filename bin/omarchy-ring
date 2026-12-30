@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-plugin_id="bitshaker.ring-cameras"
+plugin_id="bitshaker.ring-cam"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -11,6 +11,11 @@ state_file="$state_home/omarchy-ring/state.json"
 snapshot_dir="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-ring/snapshots"
 ring_mqtt_dir="$data_home/omarchy-ring/ring-mqtt"
 plugin_dir="$config_home/omarchy/plugins/$plugin_id"
+legacy_dir="$config_home/omarchy/plugins/bitshaker.ring-cameras"
+if [[ ! -f $plugin_dir/manifest.json && -f $legacy_dir/manifest.json ]] &&
+    jq -e --arg id "$plugin_id" '.id == $id' "$legacy_dir/manifest.json" >/dev/null; then
+  plugin_dir="$legacy_dir"
+fi
 setup_script="$plugin_dir/scripts/setup-native.sh"
 
 usage() {

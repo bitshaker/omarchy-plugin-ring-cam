@@ -1,11 +1,12 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "bitshaker.ring-cameras"
+  moduleName: "bitshaker.ring-cam"
 
   readonly property bool opened: panelLoader.item
     ? panelLoader.item.opened === true
@@ -37,8 +38,8 @@ BarWidget {
     panelLoader.item.hostWidget = root
   }
 
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  implicitWidth: root.vertical ? root.barSize : button.implicitWidth
+  implicitHeight: root.vertical ? button.implicitHeight : root.barSize
 
   onBarChanged: injectPanel()
 
@@ -76,7 +77,7 @@ BarWidget {
       width: Style.space(6)
       height: width
       radius: width / 2
-      color: Color.accent
+      color: Commons.Color.accent
       anchors.right: parent.right
       anchors.top: parent.top
       anchors.rightMargin: Style.space(3)

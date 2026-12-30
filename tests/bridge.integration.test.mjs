@@ -70,7 +70,7 @@ printf '%s\\n' "$*" >>"$NOTIFY_LOG"
     notifyDing: true,
     notifyMotion: true,
     notificationDelayMs: 20,
-    cameraNames: {}
+    cameraNames: { cam12345: 'Front Door <b>&\u202e' }
   }));
 
   const bridge = spawn(process.execPath, [bridgePath], {
@@ -94,7 +94,7 @@ printf '%s\\n' "$*" >>"$NOTIFY_LOG"
   });
   assert.equal(state.connected, true);
   assert.equal(state.cameras[0].id, 'cam12345');
-  assert.equal(state.cameras[0].name, 'Front Door');
+  assert.equal(state.cameras[0].name, 'Front Door <b>&\u202e');
   assert.equal(state.cameras[0].battery, 91);
   assert.equal(state.cameras[0].online, false);
   assert.ok(state.cameras[0].statusUpdatedAt);
@@ -128,6 +128,7 @@ printf '%s\\n' "$*" >>"$NOTIFY_LOG"
 
   const notification = await waitFor(() => readFile(notifyLog, 'utf8'));
   assert.match(notification, /Motion · Front Door/);
+  assert.doesNotMatch(notification, /[<>&\u202e]/);
   assert.match(notification, /Click to view this event/);
   assert.match(notification, /omarchy-ring open-event cam12345 [a-z0-9-]+/);
 });

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-plugin_id="bitshaker.ring-cameras"
+plugin_id="bitshaker.ring-cam"
 plugin_dir="$HOME/.config/omarchy/plugins/$plugin_id"
 
 mkdir -p "$plugin_dir"

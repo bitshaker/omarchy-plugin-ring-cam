@@ -334,7 +334,10 @@ async function sendNotification(camera, event) {
   const enabled = type === 'ding' ? config.notifyDing : config.notifyMotion;
   if (!enabled) return;
 
-  const headline = type === 'ding' ? `Doorbell · ${camera.name}` : `Motion · ${camera.name}`;
+  // The desktop notification renderer can interpret markup in a camera name.
+  const name = camera.name.replace(/[<>&\p{Cc}\p{Bidi_Control}]/gu, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, 120) || 'Ring camera';
+  const headline = type === 'ding' ? `Doorbell · ${name}` : `Motion · ${name}`;
   const body = 'Click to view this event';
   const args = [
     '--app-name', 'omarchy-ring',

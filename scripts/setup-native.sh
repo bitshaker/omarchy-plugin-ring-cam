@@ -7,8 +7,8 @@ ring_mqtt_commit="6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1"
 node_version="v22.24.0"
 # Bump this when copied helpers or service contracts change, and keep the
 # matching requiredBackendVersion in Panel.qml in sync.
-backend_version=5
-plugin_id="bitshaker.ring-cameras"
+backend_version=6
+plugin_id="bitshaker.ring-cam"
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 state_home="${XDG_STATE_HOME:-$HOME/.local/state}"

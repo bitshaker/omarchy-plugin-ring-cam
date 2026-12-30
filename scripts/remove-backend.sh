@@ -2,12 +2,13 @@
 
 set -euo pipefail
 
-plugin_id="bitshaker.ring-cameras"
+plugin_id="bitshaker.ring-cam"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 cache_home="${XDG_CACHE_HOME:-$HOME/.cache}"
 plugin_dir="$config_home/omarchy/plugins/$plugin_id"
+legacy_dir="$config_home/omarchy/plugins/bitshaker.ring-cameras"
 unit_dir="$config_home/systemd/user"
 marker_file="$data_home/omarchy-ring/.installed"
 
@@ -16,7 +17,8 @@ if [[ ${1:-} != "--if-plugin-missing" ]]; then
   exit 2
 fi
 
-if [[ -f $plugin_dir/manifest.json ]]; then
+# Both IDs use the same services, credentials and cache during migration.
+if [[ -f $plugin_dir/manifest.json || -f $legacy_dir/manifest.json ]]; then
   exit 0
 fi
 

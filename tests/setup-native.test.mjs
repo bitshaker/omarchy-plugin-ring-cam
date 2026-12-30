@@ -28,7 +28,7 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /sha256sum --check --status/);
   assert.match(setup, /ring_mqtt_version="v5\.10\.0-dev"/);
   assert.match(setup, /ring_mqtt_commit="6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1"/);
-  assert.match(setup, /backend_version=5/);
+  assert.match(setup, /backend_version=6/);
   assert.match(setup, /node_binary="\$\{OMARCHY_RING_NODE_BINARY:-\}"/);
   assert.match(setup, /system_node="\$\{OMARCHY_RING_SYSTEM_NODE:-\/usr\/bin\/node\}"/);
   assert.match(setup, /20\|22\|24/);
@@ -131,8 +131,8 @@ exit 0
 
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   const systemctlCalls = await readFile(systemctlLog, "utf8");
-  assert.equal(marker.pluginId, "bitshaker.ring-cameras");
-  assert.equal(marker.backendVersion, 5);
+  assert.equal(marker.pluginId, "bitshaker.ring-cam");
+  assert.equal(marker.backendVersion, 6);
   assert.equal(marker.ringMqttCommit, "6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1");
   assert.equal(marker.managedGo2rtc, false);
   assert.equal(marker.managedNode, false);
@@ -281,7 +281,7 @@ exit 0
 
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   assert.equal(marker.managedNode, true, "a private runtime must be recorded for cleanup");
-  assert.equal(marker.backendVersion, 5);
+  assert.equal(marker.backendVersion, 6);
 
   for (const name of ["bridge", "mqtt"]) {
     const unit = await readFile(join(config, "systemd", "user", `omarchy-ring-${name}.service`), "utf8");

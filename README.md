@@ -22,7 +22,20 @@ Everything runs natively as your user. Docker is not used.
 
 ## Install
 
-Find **Ring Cameras** in the Omarchy plugin manager, then install and enable it there.
+Find **Ring Cameras** by Joe Homs (`bitshaker.ring-cam`) in the Omarchy plugin manager, then install and enable it there. You can also install directly from GitHub with `omarchy plugin add https://github.com/bitshaker/omarchy-plugin-ring-cam --enable`.
+
+### Moving from `bitshaker.ring-cameras`
+
+The marketplace retired the previous ID. To keep your saved sign-in and camera settings, **leave the old plugin installed until the new backend is running**. Removing the old plugin first can trigger its cleanup watcher and delete the local data.
+
+1. Disable the old widget with `omarchy plugin disable bitshaker.ring-cameras`.
+2. Install and enable `bitshaker.ring-cam` as described above.
+3. Open the new widget, choose **Update backend**, and wait for setup to finish. Check that your cameras appear.
+4. Remove the disabled copy with `omarchy plugin remove bitshaker.ring-cameras`. The updated watcher keeps the backend while either copy is installed.
+
+If you already updated the checkout in place and it identifies itself as `bitshaker.ring-cam`, keep that copy, enable it and choose **Update backend**. Skip the removal step.
+
+### Backend setup
 
 Open the new Ring icon and choose **Install backend**. The panel shows setup progress and, only when system packages are missing, opens Omarchy's graphical system-authentication prompt. You do not need to type or run a terminal command.
 
@@ -42,7 +55,7 @@ The file and parent service directory are user-owned. The installer sets the tok
 
 ## Remove
 
-Remove **Ring Cameras** with the Omarchy plugin manager. No terminal command is needed.
+Remove **Ring Cameras** with the Omarchy plugin manager or run `omarchy plugin remove bitshaker.ring-cam`. If you kept a copy under the previous ID, cleanup waits until both copies are gone.
 
 Once the manager removes the plugin repository, its user-level cleanup watcher:
 
@@ -162,7 +175,7 @@ bash -n install.sh bin/omarchy-ring scripts/setup-native.sh scripts/remove-backe
 
 ## Publish
 
-The repository follows the Omarchy marketplace contract with the permanent namespaced ID `bitshaker.ring-cameras`, a root-level manifest, public documentation, an MIT license, manager-based installation and removal, explicit dependency consent, and a reversible local backend lifecycle.
+The repository follows the Omarchy marketplace contract with the permanent namespaced ID `bitshaker.ring-cam`, a root-level manifest, public documentation, an MIT license, manager-based installation and removal, explicit dependency consent, and a reversible local backend lifecycle.
 
 ## License
 
