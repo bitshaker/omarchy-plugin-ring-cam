@@ -71,10 +71,8 @@ open_panel() {
 open_event_panel() {
   local camera_id=${1:?camera id is required}
   local event_id=${2:?event id is required}
-  local payload
-  payload=$(jq -cn --arg cameraId "$camera_id" --arg eventId "$event_id" \
-    '{cameraId:$cameraId,eventId:$eventId}')
-  omarchy-shell shell summon "$plugin_id" "$payload"
+  # The shell's generic summon drops payloads for bar widgets.
+  omarchy-shell "$plugin_id" openEvent "$camera_id" "$event_id"
 }
 
 select_event() {
@@ -99,10 +97,15 @@ select_event() {
   topic="$(jq -r '.topicPrefix // "ring"' "$config_file")/$location_id/camera/$camera_id/event_select/command"
 
   local -a args=(-h "$mqtt_host" -p "$mqtt_port" -t "$topic" -m "$selector")
-  [[ -n $mqtt_username ]] && args+=(-u "$mqtt_username")
-  [[ -n $mqtt_password ]] && args+=(-P "$mqtt_password")
   baseline=$(jq -r '.eventSelection.revision // 0' <<<"$camera")
-  mosquitto_pub "${args[@]}"
+  if [[ ( $mqtt_host == 127.0.0.1 || $mqtt_host == localhost ) && $mqtt_port == 1883 ]]; then
+    args[1]=127.0.0.1
+    XDG_CONFIG_HOME="$config_home/omarchy-ring/mqtt-client" mosquitto_pub "${args[@]}"
+  else
+    [[ -n $mqtt_username ]] && args+=(-u "$mqtt_username")
+    [[ -n $mqtt_password ]] && args+=(-P "$mqtt_password")
+    mosquitto_pub "${args[@]}"
+  fi
 
   for attempt in {1..150}; do
     status=$(jq -r --arg id "$camera_id" --arg selector "$selector" --argjson baseline "$baseline" '
@@ -354,8 +357,8 @@ test-notification)
     --app-name omarchy-ring \
     --urgency low \
     --glyph "\uf030" \
-    --exec "omarchy-ring open" \
-    "Ring Cameras" "Notification delivery is working"
+    "Ring Cameras" "Notification delivery is working" \
+    --exec omarchy-ring open
   ;;
 restart)
   systemctl --user restart omarchy-ring-mosquitto.service

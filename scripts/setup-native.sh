@@ -7,7 +7,7 @@ ring_mqtt_commit="6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1"
 node_version="v22.24.0"
 # Bump this when copied helpers or service contracts change, and keep the
 # matching requiredBackendVersion in Panel.qml in sync.
-backend_version=6
+backend_version=8
 plugin_id="bitshaker.ring-cam"
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -71,13 +71,12 @@ install_support_files() {
   install -m 755 "$source_dir/bridge/auth-helper.mjs" "$lib_dir/auth-helper.mjs"
   install -m 644 "$source_dir/bridge/core.mjs" "$lib_dir/core.mjs"
   install -m 755 "$source_dir/scripts/setup-native.sh" "$lib_dir/setup-native.sh"
+  install -m 644 "$source_dir/scripts/mqtt-security.mjs" "$lib_dir/mqtt-security.mjs"
   install -m 755 "$source_dir/scripts/remove-backend.sh" "$lib_dir/remove-backend.sh"
   install -m 600 "$source_dir/config/ring-mqtt.json" "$lib_dir/ring-mqtt.json"
 
   [[ -f $config_home/omarchy-ring/config.json ]] || \
     install -m 600 "$source_dir/config/config.json" "$config_home/omarchy-ring/config.json"
-  [[ -f $config_home/omarchy-ring/mosquitto.conf ]] || \
-    install -m 600 "$source_dir/config/mosquitto.conf" "$config_home/omarchy-ring/mosquitto.conf"
   if [[ ! -f $state_home/omarchy-ring/state.json ]]; then
     printf '%s\n' '{"version":1,"connected":false,"error":"Backend setup is in progress","cameras":[],"lastEvent":null}' \
       >"$state_home/omarchy-ring/state.json"
@@ -233,6 +232,7 @@ audit_dependencies() {
 
 install_streaming_helper() {
   local asset
+  local ffmpeg_package="$ring_dir/node_modules/ffmpeg-for-homebridge"
 
   case "$(uname -m)" in
     x86_64) asset="ringstream_linux_amd64" ;;
@@ -253,6 +253,15 @@ install_streaming_helper() {
     echo "The bundled streaming helper differs from the pinned checkout." >&2
     exit 1
   }
+  # The pinned streamer imports ffmpeg-for-homebridge, which returns undefined
+  # unless a binary exists next to index.js. npm ci recreates this directory
+  # on every update. Keep download scripts disabled and use Arch's FFmpeg.
+  if [[ ! -x /usr/bin/ffmpeg || ! -f $ffmpeg_package/index.js ||
+        -L $ring_dir/node_modules || -L $ffmpeg_package ]]; then
+    echo "Cannot configure recorded playback: missing system FFmpeg or invalid ffmpeg-for-homebridge package." >&2
+    exit 1
+  fi
+  ln -sT /usr/bin/ffmpeg "$ffmpeg_package/ffmpeg"
   install -m 755 "$ring_dir/ringstream/bin/$asset" "$ring_dir/ringstream/ringstream"
 }
 
@@ -339,4 +348,8 @@ install_support_files
 install_official_packages
 resolve_runtime
 install_ring_mqtt
+# Stop the old anonymous listener before replacing its credentials and ACL.
+systemctl --user stop omarchy-ring-mosquitto.service
+"$node_shim" "$lib_dir/mqtt-security.mjs" "$config_home/omarchy-ring" \
+  "$state_home/omarchy-ring" "$ring_dir/config.json" "$source_dir/config/mosquitto.conf"
 start_services

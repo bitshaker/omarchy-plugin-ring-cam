@@ -19,6 +19,19 @@ BarWidget {
     if (panelLoader.item) panelLoader.item.open(payloadJson || "{}")
   }
 
+  // Generic shell summon calls a bar widget's open() without its payload.
+  Commons.ShellIpc {
+    target: root.moduleName
+
+    function openEvent(cameraId: string, eventId: string): void {
+      if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(cameraId) || !/^[a-zA-Z0-9_-]{1,128}$/.test(eventId)) return
+      var bar = root.bar
+      var widget = bar && typeof bar.findPanelWidget === "function"
+        ? bar.findPanelWidget(root.moduleName) : root
+      if (widget) widget.open(JSON.stringify({ cameraId: cameraId, eventId: eventId }))
+    }
+  }
+
   function close() {
     if (panelLoader.item) panelLoader.item.close()
   }

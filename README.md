@@ -133,17 +133,19 @@ If you add RTSP credentials, put the same values in the `livestream_user` and `l
 
 ## Existing ring-mqtt or MQTT installations
 
-Advanced users can point `~/.config/omarchy-ring/config.json` at an existing MQTT broker after completing the in-panel setup. The bridge subscribes to the standard `ring/<location>/camera/<device>/...` topics published by `ring-mqtt`. Set `rtspHost` to the externally reachable ring-mqtt RTSP host and port.
+The bundled broker uses generated, distinct local credentials; leave the MQTT username/password fields empty for its default loopback endpoint. Setup upgrades the plugin-owned broker configuration and preserves credentials on later updates. A custom topic prefix on the bundled broker requires **Update backend** to regenerate its ACL.
+
+Advanced users can point `~/.config/omarchy-ring/config.json` at an existing MQTT broker on a different host or port after completing the in-panel setup. External broker settings (including authentication) are not rewritten. The default port 1883 on loopback is reserved for the bundled broker. The bridge subscribes to the standard `ring/<location>/camera/<device>/...` topics published by `ring-mqtt`. Set `rtspHost` to the externally reachable ring-mqtt RTSP host and port.
 
 ## Update
 
 Use the Omarchy plugin manager to update the plugin repository. When an update includes new local helpers or services, the panel detects the backend version mismatch and shows **Update backend**. Backend versions remain pinned, so an upstream release cannot silently change the authentication or streaming contract. A future backend version is adopted only after its version and checksum are reviewed in `scripts/setup-native.sh`.
 
-Backend setup deliberately runs npm with the supported system Node.js runtime instead of a shell-specific Node override. Dependency install scripts are disabled: the plugin already supplies system FFmpeg, and protobuf's post-install script only emits a version-scheme warning. Setup also summarizes current production dependency advisories without automatically rewriting the verified upstream lockfile.
+Backend setup runs npm with the supported Node.js runtime and keeps dependency install scripts disabled. After each install or update, setup links the system FFmpeg executable into the private `ffmpeg-for-homebridge` package so `ringstream` can play recordings. If you already have backend v7, choose **Update backend** to install v8 with the playback and notification fixes. Setup also summarizes current production dependency advisories without automatically rewriting the verified upstream lockfile.
 
 ## Security and privacy
 
-- MQTT listens only on `127.0.0.1`; it is not exposed to the LAN.
+- MQTT listens only on `127.0.0.1`; it is not exposed to the LAN. Anonymous connections are refused. The Ring source, read-only notification/snapshot bridge, and event-selection publisher use separate randomly generated credentials and topic ACLs. Passwords are stored in user-only files, not command arguments; the broker stores hashes. Other processes running as the same desktop user can still access that user’s private files. Existing users must choose **Update backend** to migrate the legacy broker.
 - Backend installation requires explicit consent from the panel; enabling the plugin alone does not install packages or execute privileged commands.
 - Missing official packages are installed through a graphical Polkit prompt. The plugin never uses an embedded password or requests unrestricted root access.
 - The private Node.js archive is checksum-verified before extraction. The streaming helper comes from the pinned upstream checkout.
@@ -169,7 +171,7 @@ The Ring API used by `ring-mqtt` is unofficial and can change without notice. En
 ```sh
 omarchy plugin validate .
 qmllint -I "$OMARCHY_PATH/shell" BarWidget.qml Panel.qml
-node --test tests/*.test.mjs
+node --test --test-concurrency=1 tests/*.test.mjs
 bash -n install.sh bin/omarchy-ring scripts/setup-native.sh scripts/remove-backend.sh
 ```
 

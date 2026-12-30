@@ -24,7 +24,7 @@ Panel {
   readonly property string viewedEventsPath: stateHome + "/omarchy-ring/viewed-events.json"
   readonly property string authHelperPath: Quickshell.env("HOME") + "/.local/lib/omarchy-ring/auth-helper.mjs"
   readonly property string nodeBinary: Quickshell.env("HOME") + "/.local/bin/omarchy-ring-node"
-  readonly property int requiredBackendVersion: 6
+  readonly property int requiredBackendVersion: 8
   property var bridgeState: ({ connected: false, cameras: [], lastEvent: null })
   property bool backendInstalled: false
   property int installedBackendVersion: 0
@@ -431,7 +431,13 @@ Panel {
   function open(payloadJson) {
     var payload = ({})
     try { payload = JSON.parse(String(payloadJson || "{}")) } catch (error) {}
-    if (payload.cameraId) selectCamera(payload.cameraId)
+    // A notification should go straight to its recording without opening a
+    // live session first, even when that camera is already selected.
+    if (payload.cameraId && (payload.eventId || payload.eventSelector)) {
+      if (!cameraById(payload.cameraId)) return
+      stopPlayback()
+      selectedCameraId = String(payload.cameraId)
+    } else if (payload.cameraId) selectCamera(payload.cameraId)
     pendingEventSelector = String(payload.eventSelector || "")
     pendingEventId = String(payload.eventId || "")
     eventsOpen = pendingEventSelector !== "" || pendingEventId !== ""
