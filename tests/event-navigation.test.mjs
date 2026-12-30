@@ -10,8 +10,10 @@ test('panel deep links carry the selected Ring event', async () => {
   assert.match(command, /--arg eventSelector "\$event_selector"/);
   assert.match(command, /\{cameraId:\$cameraId,eventSelector:\$eventSelector\}/);
   assert.match(command, /open_panel "\$\{2:-\}" "\$\{3:-\}"/);
-  assert.match(command, /--arg eventId "\$event_id"/);
-  assert.match(command, /\{cameraId:\$cameraId,eventId:\$eventId\}/);
+  assert.match(command, /omarchy-shell "\$plugin_id" openEvent "\$camera_id" "\$event_id"/);
+  const widget = await readFile(new URL('../BarWidget.qml', import.meta.url), 'utf8');
+  assert.match(widget, /ShellIpc \{\s*target: root.moduleName/);
+  assert.match(widget, /function openEvent\(cameraId: string, eventId: string\)[\s\S]*?widget.open\(JSON.stringify\(\{ cameraId: cameraId, eventId: eventId \}\)\)/);
   assert.match(command, /open_event_panel "\$\{2:-\}" "\$\{3:-\}"/);
 });
 

@@ -19,8 +19,13 @@ jobs:
           node-version: 22
       - name: Check shell syntax
         run: for file in install.sh bin/omarchy-ring scripts/*.sh; do bash -n "$file" || exit 1; done
-      - name: Run tests
-        run: node --test --test-concurrency=1 tests/*.test.mjs
+      # Keep the test broker in a separate container; Ubuntu's host broker
+      # profile restricts it to system configuration paths, not test fixtures.
+      - name: Run tests with an isolated MQTT broker
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo node:22-bookworm \
+            bash -ec 'apt-get update && apt-get install -y --no-install-recommends mosquitto mosquitto-clients jq ffmpeg &&
+              runuser -u node -- node --test --test-concurrency=1 tests/*.test.mjs'
       - name: Validate the pinned production runtime without a Ring account
         run: |
           source_dir="$RUNNER_TEMP/ring-mqtt"

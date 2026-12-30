@@ -51,7 +51,9 @@ Your password and 2FA code travel to the local authentication helper over standa
 ~/.local/share/omarchy-ring/ring-mqtt/ring-state.json
 ```
 
-The file and parent service directory are user-owned. The installer sets the token file to mode `0600`.
+The file and parent service directory are user-owned. The installer sets the token file to mode `0600`. Backend updates may keep a private `ring-state.json.user-backup` and `config.json.user-backup` in that directory. Treat the entire directory as sensitive.
+
+Setup contacts GitHub for the pinned source, the npm registry for packages and advisory checks, and Go's download and module services for the build. It contacts nodejs.org if a private runtime is needed. At runtime the plugin uses Ring's cloud services and Google's push service. The bundled MQTT broker, RTSP server and streaming control channel use IPv4 loopback ports 1883, 8554 and 51883 respectively.
 
 ## Remove
 
@@ -64,7 +66,7 @@ Once the manager removes the plugin repository, its user-level cleanup watcher:
 - removes the runtime launcher, private Node.js installation, and any legacy `go2rtc` binary the plugin installed; and
 - leaves shared Arch packages installed so removal cannot break another application.
 
-The cleanup is deliberately scoped to paths named `omarchy-ring` and the plugin's own systemd units. Removing or merely disabling another plugin does not trigger it.
+Cleanup removes the plugin's configuration, service state, downloads, build cache and snapshots under `~/.config/omarchy-ring/`, `~/.local/state/omarchy-ring/`, `~/.local/share/omarchy-ring/` and `~/.cache/omarchy-ring/`. It also removes `~/.local/lib/omarchy-ring/`, the `omarchy-ring` and `omarchy-ring-node` launchers in `~/.local/bin/`, and the plugin's service and path units in `~/.config/systemd/user/`. The XDG directory variables apply where configured. Separate backups, shared package caches and system logs can remain. Disabling the widget alone keeps the backend and session.
 
 ## Usage
 
@@ -133,7 +135,9 @@ For the bundled streamer, leave the RTSP fields at their defaults. Setup creates
 
 ## Existing ring-mqtt or MQTT installations
 
-Advanced users can point `~/.config/omarchy-ring/config.json` at an existing MQTT broker after completing the in-panel setup. The bridge subscribes to the standard `ring/<location>/camera/<device>/...` topics published by `ring-mqtt`. Set `rtspHost` to the externally reachable ring-mqtt RTSP host and port.
+The bundled broker uses generated, distinct local credentials; leave the MQTT username/password fields empty for its default loopback endpoint. Setup upgrades the plugin-owned broker configuration and preserves credentials on later updates. A custom topic prefix on the bundled broker requires **Update backend** to regenerate its ACL.
+
+Advanced users can point `~/.config/omarchy-ring/config.json` at an existing MQTT broker on a different host or port after completing the in-panel setup. External broker settings (including authentication) are not rewritten. The default port 1883 on loopback is reserved for the bundled broker. The bridge subscribes to the standard `ring/<location>/camera/<device>/...` topics published by `ring-mqtt`. Set `rtspHost` to the externally reachable ring-mqtt RTSP host and port.
 
 ## Update
 
@@ -143,13 +147,13 @@ Choose **Update backend** to install backend v9. It uses system FFmpeg for recor
 
 ## Security and privacy
 
-- MQTT listens only on `127.0.0.1`; it is not exposed to the LAN.
+- MQTT listens only on `127.0.0.1`; it is not exposed to the LAN. Anonymous connections are refused. The Ring source, read-only notification/snapshot bridge, and event-selection publisher use separate randomly generated credentials and topic ACLs. Passwords are stored in user-only files, not command arguments; the broker stores hashes. Other processes running as the same desktop user can still access that user’s private files. Existing users must choose **Update backend** to migrate the legacy broker.
 - Backend installation requires explicit consent from the panel; enabling the plugin alone does not install packages or execute privileged commands.
 - Missing official packages are installed through a graphical Polkit prompt. The plugin never uses an embedded password or requests unrestricted root access.
 - The private Node.js and Go archives are checksum-verified before extraction. The plugin applies `runtime/ringstream/secure.patch` to the pinned source and builds with the reviewed Go dependency versions.
 - RTSP is restricted to `127.0.0.1:8554` and requires authentication for live and recorded video. The local control socket also requires authentication. Reader URLs stay in owner-only state files and are passed to media tools through private input streams. Processes running as your desktop user can read these files.
 - FFmpeg receives the signed Ring recording URL through standard input. It publishes using a one-time key scoped to that pending recording. The key is visible in FFmpeg’s process arguments and cannot read streams.
-- Ring credentials are passed privately over standard input to the installed helper and are never saved or placed in process arguments.
+- The password and 2FA code reach the local helper over standard input. The helper saves the Ring refresh token so the session can reconnect.
 - Refresh tokens, plugin state, and cached snapshots are stored in user-only paths.
 - Per-camera viewed-event IDs are stored in `~/.local/state/omarchy-ring/viewed-events.json` (or `$XDG_STATE_HOME/omarchy-ring/`).
 - Cached event snapshots live in `~/.cache/omarchy-ring/snapshots/`.
@@ -171,7 +175,7 @@ The Ring API used by `ring-mqtt` is unofficial and can change without notice. En
 ```sh
 omarchy plugin validate .
 qmllint -I "$OMARCHY_PATH/shell" BarWidget.qml Panel.qml
-node --test tests/*.test.mjs
+node --test --test-concurrency=1 tests/*.test.mjs
 for file in install.sh bin/omarchy-ring scripts/*.sh; do bash -n "$file" || exit 1; done
 npm audit --prefix runtime/node --omit=dev
 ```

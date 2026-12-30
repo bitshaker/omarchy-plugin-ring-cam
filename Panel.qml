@@ -431,7 +431,13 @@ Panel {
   function open(payloadJson) {
     var payload = ({})
     try { payload = JSON.parse(String(payloadJson || "{}")) } catch (error) {}
-    if (payload.cameraId) selectCamera(payload.cameraId)
+    // A notification should go straight to its recording without opening a
+    // live session first, even when that camera is already selected.
+    if (payload.cameraId && (payload.eventId || payload.eventSelector)) {
+      if (!cameraById(payload.cameraId)) return
+      stopPlayback()
+      selectedCameraId = String(payload.cameraId)
+    } else if (payload.cameraId) selectCamera(payload.cameraId)
     pendingEventSelector = String(payload.eventSelector || "")
     pendingEventId = String(payload.eventId || "")
     eventsOpen = pendingEventSelector !== "" || pendingEventId !== ""

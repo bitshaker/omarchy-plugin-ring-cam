@@ -164,14 +164,24 @@ async function writeStateNow() {
   await rename(temporary, statePath);
 }
 
+function managedBroker() {
+  return ['127.0.0.1', 'localhost'].includes(config.mqttHost) && Number(config.mqttPort) === 1883;
+}
+
+function mqttEnvironment() {
+  return managedBroker()
+    ? { ...process.env, XDG_CONFIG_HOME: join(configHome, 'omarchy-ring', 'mqtt-client') }
+    : process.env;
+}
+
 function mqttArgs(topics, omitRetained = false) {
   const args = [
-    '-h', String(config.mqttHost),
+    '-h', managedBroker() ? '127.0.0.1' : String(config.mqttHost),
     '-p', String(config.mqttPort),
     '-F', '%t\t%p'
   ];
-  if (config.mqttUsername) args.push('-u', String(config.mqttUsername));
-  if (config.mqttPassword) args.push('-P', String(config.mqttPassword));
+  if (!managedBroker() && config.mqttUsername) args.push('-u', String(config.mqttUsername));
+  if (!managedBroker() && config.mqttPassword) args.push('-P', String(config.mqttPassword));
   if (omitRetained) args.push('-R');
   for (const topic of topics) args.push('-t', topic);
   return args;
@@ -184,7 +194,7 @@ function runSubscriber(name, topics, omitRetained, handler) {
   const start = () => {
     if (stopped) return;
     const child = spawn('mosquitto_sub', mqttArgs(topics, omitRetained), {
-      stdio: ['ignore', 'pipe', 'pipe']
+      env: mqttEnvironment(), stdio: ['ignore', 'pipe', 'pipe']
     });
     children.add(child);
     let pending = '';
@@ -309,13 +319,13 @@ async function metadataMessage(topic, payload) {
 function captureSnapshot(camera, event) {
   const topic = `${config.topicPrefix}/${camera.locationId}/camera/${camera.id}/snapshot/image`;
   const args = [
-    '-h', String(config.mqttHost), '-p', String(config.mqttPort),
+    '-h', managedBroker() ? '127.0.0.1' : String(config.mqttHost), '-p', String(config.mqttPort),
     '-R', '-C', '1', '-W', '8', '-t', topic
   ];
-  if (config.mqttUsername) args.push('-u', String(config.mqttUsername));
-  if (config.mqttPassword) args.push('-P', String(config.mqttPassword));
+  if (!managedBroker() && config.mqttUsername) args.push('-u', String(config.mqttUsername));
+  if (!managedBroker() && config.mqttPassword) args.push('-P', String(config.mqttPassword));
 
-  const child = spawn('mosquitto_sub', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+  const child = spawn('mosquitto_sub', args, { env: mqttEnvironment(), stdio: ['ignore', 'pipe', 'ignore'] });
   children.add(child);
   const chunks = [];
   child.stdout.on('data', chunk => chunks.push(chunk));
@@ -349,18 +359,22 @@ async function sendNotification(camera, event) {
   const args = [
     '--app-name', 'omarchy-ring',
     '--urgency', type === 'ding' ? 'normal' : 'low',
-    '--glyph', '\uf030',
-    '--exec', `omarchy-ring open-event ${camera.id} ${event.id}`
+    '--glyph', '\uf030'
   ];
   try {
     const snapshot = await stat(camera.snapshotPath);
     if (snapshot.size > 0) args.push('--image', camera.snapshotPath);
   } catch {}
-  args.push(headline, body);
+  // Omarchy takes every word after --exec as the click action's argv.
+  args.push(headline, body, '--exec', 'omarchy-ring', 'open-event', camera.id, event.id);
 
   const child = spawn('omarchy-notification-send', args, {
     detached: true,
     stdio: 'ignore'
+  });
+  child.on('error', () => console.error('Could not start the Omarchy notification sender.'));
+  child.on('exit', code => {
+    if (code !== 0) console.error('Omarchy notification delivery failed.');
   });
   child.unref();
 }

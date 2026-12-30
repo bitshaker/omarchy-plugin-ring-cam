@@ -130,7 +130,7 @@ exit 0
     XDG_STATE_HOME: state,
     XDG_DATA_HOME: data,
     XDG_CACHE_HOME: cache,
-    PATH: `${stubs}:/usr/bin`,
+    PATH: `${stubs}:${process.env.PATH}`,
     SYSTEMCTL_LOG: systemctlLog,
     TEST_NODE: process.execPath,
     OMARCHY_RING_SYSTEM_NODE: join(stubs, "node"),
@@ -165,6 +165,7 @@ exit 0
 
   // Re-run setup against the same home, including a stale wrapped sign-in.
   const checkout = join(data, "omarchy-ring", "ring-mqtt");
+  await access(join(config, "omarchy-ring", "rtsp.json"));
   const stateFile = join(checkout, "ring-state.json");
   const configFile = join(checkout, "config.json");
   const configText = JSON.stringify({ mqtt_url: "mqtt://localhost:1884" });
@@ -175,6 +176,7 @@ exit 0
     await writeFile(stateFile, saved);
     await writeFile(systemctlLog, "");
     await setup("--update");
+    await access(join(config, "omarchy-ring", "rtsp.json"));
     assert.equal(await readFile(stateFile, "utf8"), saved);
     assert.equal(await readFile(configFile, "utf8"), configText);
     const actions = await readFile(systemctlLog, "utf8");
@@ -208,7 +210,7 @@ test("manager setup rejects an explicitly selected unsupported Node.js runtime",
         XDG_STATE_HOME: state,
         XDG_DATA_HOME: data,
         XDG_CACHE_HOME: cache,
-        PATH: `${stubs}:/usr/bin`,
+        PATH: `${stubs}:${process.env.PATH}`,
         OMARCHY_RING_NODE_BINARY: join(stubs, "node"),
         OMARCHY_RING_NPM_CLI: join(stubs, "npm-cli.js"),
       },
@@ -237,6 +239,8 @@ if [[ $1 == */rtsp-security.mjs ]]; then
   exec "$TEST_NODE" "$@"
 elif [[ $1 == --version ]]; then
   printf 'v22.24.0\\n'
+elif [[ $1 == */mqtt-security.mjs ]]; then
+  exec "$TEST_NODE" "$@"
 elif [[ " $* " == *" audit "* ]]; then
   printf '{"metadata":{"vulnerabilities":{"critical":0,"high":0,"moderate":0,"low":0,"total":0}}}\\n'
 fi
@@ -286,7 +290,7 @@ exit 0
       XDG_STATE_HOME: state,
       XDG_DATA_HOME: data,
       XDG_CACHE_HOME: cache,
-      PATH: `${stubs}:/usr/bin`,
+      PATH: `${stubs}:${process.env.PATH}`,
       SYSTEMCTL_LOG: systemctlLog,
       TEST_NODE: process.execPath,
       OMARCHY_RING_SYSTEM_NODE: join(stubs, "system-node"),
@@ -299,6 +303,7 @@ exit 0
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   assert.equal(marker.managedNode, true, "a private runtime must be recorded for cleanup");
   assert.equal(marker.backendVersion, 9);
+  await access(join(config, "omarchy-ring", "rtsp.json"));
 
   for (const name of ["bridge", "mqtt"]) {
     const unit = await readFile(join(config, "systemd", "user", `omarchy-ring-${name}.service`), "utf8");
@@ -315,7 +320,7 @@ test("a bad private Node archive is rejected and staging files are removed", asy
   for (const name of ["systemctl", "pacman", "curl"])
     await writeFile(join(stubs, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const env = {
-    HOME: home, PATH: `${stubs}:/usr/bin`,
+    HOME: home, PATH: `${stubs}:${process.env.PATH}`,
     OMARCHY_RING_SYSTEM_NODE: join(home, "missing"),
   };
   await assert.rejects(execFileAsync("bash", [await isolatedSetup(home), "--plugin-manager"], { env }),

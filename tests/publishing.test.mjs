@@ -91,9 +91,10 @@ test("the installed CLI targets the new ID even in a checkout updated in place",
     env: { HOME: home, PATH: `${home}:/usr/bin:/bin` },
   });
   const { stdout } = await run("open-event", "porch", "ding");
-  const [shell, action, id, payload] = stdout.trim().split("\n");
-  assert.deepEqual([shell, action, id], ["shell", "summon", pluginId]);
-  assert.deepEqual(JSON.parse(payload), { cameraId: "porch", eventId: "ding" });
+  assert.deepEqual(stdout.trim().split("\n"), [pluginId, "openEvent", "porch", "ding"]);
+  await writeFile(join(home, "omarchy-notification-send"), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  const args = (await run("test-notification")).stdout.trim().split("\n");
+  assert.deepEqual(args.slice(-5), ["Ring Cameras", "Notification delivery is working", "--exec", "omarchy-ring", "open"]);
   assert.equal((await run("update-backend")).stdout.trim(), "setup --update");
   await writeFile(join(legacy, "manifest.json"), '{"id":"bitshaker.ring-cameras"}');
   await assert.rejects(run("update-backend"), { code: 127 });
