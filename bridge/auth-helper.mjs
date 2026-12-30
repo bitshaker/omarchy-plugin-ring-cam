@@ -23,6 +23,24 @@ function safeMessage(error) {
   return value.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 600);
 }
 
+// Ring wraps a refresh token as base64 JSON containing the credential in `rt`
+// alongside the hardware id. When a sign-in does not actually yield a token,
+// ring-client-api still hands back a wrapped value whose `rt` is undefined, so
+// a truthiness check cannot tell a real credential from an empty shell. Decode
+// and look for `rt` instead. A value that is not wrapped JSON is treated as a
+// raw token, matching how ring-client-api itself falls back.
+export function hasUsableRefreshToken(token) {
+  if (typeof token !== "string" || token.trim().length === 0) return false;
+  let decoded;
+  try {
+    decoded = JSON.parse(Buffer.from(token, "base64").toString("utf8"));
+  } catch {
+    return true;
+  }
+  if (!decoded || typeof decoded !== "object") return true;
+  return typeof decoded.rt === "string" && decoded.rt.trim().length > 0;
+}
+
 export async function readState(targetPath = statePath) {
   try {
     const parsed = JSON.parse(await readFile(targetPath, "utf8"));
@@ -44,19 +62,22 @@ export async function writeState(state, targetPath = statePath) {
 async function startCameraService() {
   if (process.env.OMARCHY_RING_SKIP_SYSTEMD === "1") return;
 
-  await new Promise((resolve, reject) => {
-    const child = spawn("systemctl", ["--user", "enable", "--now", "omarchy-ring-mqtt.service"], {
-      stdio: ["ignore", "ignore", "pipe"],
+  // A reconnect must also reload credentials in an already running service.
+  for (const action of ["enable", "restart"]) {
+    await new Promise((resolve, reject) => {
+      const child = spawn("systemctl", ["--user", action, "omarchy-ring-mqtt.service"], {
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let errorText = "";
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", chunk => { errorText += chunk; });
+      child.once("error", reject);
+      child.once("exit", code => {
+        if (code === 0) resolve();
+        else reject(new Error(errorText.trim() || `systemctl exited with status ${code}`));
+      });
     });
-    let errorText = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", chunk => { errorText += chunk; });
-    child.once("error", reject);
-    child.once("exit", code => {
-      if (code === 0) resolve();
-      else reject(new Error(errorText.trim() || `systemctl exited with status ${code}`));
-    });
-  });
+  }
 }
 
 export async function status(options = {}) {
@@ -64,7 +85,7 @@ export async function status(options = {}) {
   const send = options.emitMessage || emit;
   try {
     const state = await readState(targetPath);
-    send({ type: "status", authenticated: typeof state.ring_token === "string" && state.ring_token.length > 0 });
+    send({ type: "status", authenticated: hasUsableRefreshToken(state.ring_token) });
   } catch (error) {
     send({ type: "status", authenticated: false, error: safeMessage(error) });
     if (!options.emitMessage) process.exitCode = 1;
@@ -99,6 +120,14 @@ export async function interactive(options = {}) {
   send({ type: "ready" });
 
   async function finish(refreshToken) {
+    if (!hasUsableRefreshToken(refreshToken)) {
+      send({
+        type: "error",
+        phase,
+        message: "Ring did not return a usable authentication token. Please try signing in again.",
+      });
+      return;
+    }
     state.ring_token = refreshToken;
     await writeState(state, targetPath);
     try {

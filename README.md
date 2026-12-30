@@ -26,7 +26,9 @@ Find **Ring Cameras** in the Omarchy plugin manager, then install and enable it 
 
 Open the new Ring icon and choose **Install backend**. The panel shows setup progress and, only when system packages are missing, opens Omarchy's graphical system-authentication prompt. You do not need to type or run a terminal command.
 
-The one-time setup installs official Arch packages (`git`, `curl`, `nodejs-lts-jod`, `npm`, `mosquitto`, `jq`, `mpv`, `ffmpeg`, and `qt6-multimedia`). It downloads the pinned upstream `go2rtc` 1.9.14 binary for the current architecture over HTTPS and verifies its published SHA-256 checksum before installing it for the current user. It also installs upstream `ring-mqtt` 5.9.3 under `~/.local/share/omarchy-ring/` and verifies the checkout against its immutable release commit before running `npm ci`.
+Setup installs missing Arch packages (`git`, `curl`, `mosquitto`, `jq`, `mpv`, `ffmpeg`, and `qt6-multimedia`). It reuses system Node.js 20, 22, or 24 with npm when available. Otherwise it verifies the [Node.js 22.24.0 LTS archive](https://nodejs.org/en/blog/release/v22.24.0) against its published SHA-256 checksum and installs it privately under `~/.local/share/omarchy-ring/node/`. Your system Node.js packages stay in place.
+
+For Ring sign-in, setup uses a [pinned development build of ring-mqtt 5.10.0](https://github.com/tsightler/ring-mqtt/tree/6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1) with the updated Ring client. It verifies the checkout before running `npm ci` and installs the bundled `ringstream` helper for x86-64 or ARM64. Existing users should choose **Update backend** in the panel after updating the plugin. If a previous sign-in saved an incomplete token, sign in again.
 
 After native setup, open the Ring icon in the bar and sign in there. The panel handles Ring's 2FA challenge and keeps any error visible so you can correct it without reopening a terminal. `omarchy-ring authenticate` opens the same sign-in panel.
 
@@ -46,7 +48,7 @@ Once the manager removes the plugin repository, its user-level cleanup watcher:
 
 - stops and disables the three `omarchy-ring-*` services;
 - removes the local Ring refresh token, configuration, cached snapshots, state, and pinned `ring-mqtt` checkout;
-- removes the user-local `go2rtc` binary only when this plugin originally installed it; and
+- removes the runtime launcher, private Node.js installation, and any legacy `go2rtc` binary the plugin installed; and
 - leaves shared Arch packages installed so removal cannot break another application.
 
 The cleanup is deliberately scoped to paths named `omarchy-ring` and the plugin's own systemd units. Removing or merely disabling another plugin does not trigger it.
@@ -131,15 +133,15 @@ Backend setup deliberately runs npm with the supported system Node.js runtime in
 - MQTT listens only on `127.0.0.1`; it is not exposed to the LAN.
 - Backend installation requires explicit consent from the panel; enabling the plugin alone does not install packages or execute privileged commands.
 - Missing official packages are installed through a graphical Polkit prompt. The plugin never uses an embedded password or requests unrestricted root access.
-- The downloaded `go2rtc` executable is pinned and checksum-verified before it is made executable.
+- The private Node.js archive is checksum-verified before extraction. The streaming helper comes from the pinned upstream checkout.
 - Ring credentials are passed privately over standard input to the installed helper and are never saved or placed in process arguments.
 - Refresh tokens, plugin state, and cached snapshots are stored in user-only paths.
 - Per-camera viewed-event IDs are stored in `~/.local/state/omarchy-ring/viewed-events.json` (or `$XDG_STATE_HOME/omarchy-ring/`).
 - Cached event snapshots live in `~/.cache/omarchy-ring/snapshots/`.
 - All Ring video still travels through Ring cloud servers. This is not a local-camera conversion.
-- Review the upstream `ring-mqtt`, `ring-client-api`, and `go2rtc` sources before installing them.
+- Review the upstream `ring-mqtt`, `ring-client-api`, and `ringstream` sources before installing them.
 
-External projects retain their own licenses and security policies: [ring-mqtt](https://github.com/tsightler/ring-mqtt), [ring-client-api](https://github.com/dgreif/ring), [go2rtc](https://github.com/AlexxIT/go2rtc), [Mosquitto](https://mosquitto.org/), [FFmpeg](https://ffmpeg.org/), and [mpv](https://mpv.io/).
+External projects retain their own licenses and security policies: [ring-mqtt](https://github.com/tsightler/ring-mqtt), [ring-client-api](https://github.com/dgreif/ring), [Node.js](https://nodejs.org/), [Mosquitto](https://mosquitto.org/), [FFmpeg](https://ffmpeg.org/), and [mpv](https://mpv.io/).
 
 ## Ring limitations
 
@@ -164,4 +166,4 @@ The repository follows the Omarchy marketplace contract with the permanent names
 
 ## License
 
-MIT. `ring-mqtt`, Ring client libraries, Mosquitto, go2rtc, FFmpeg, mpv, and Omarchy retain their own licenses.
+MIT. `ring-mqtt`, Ring client libraries, Mosquitto, Node.js, FFmpeg, mpv, and Omarchy retain their own licenses.

@@ -2,12 +2,12 @@
 
 set -euo pipefail
 
-ring_mqtt_version="v5.9.3"
-ring_mqtt_commit="d28fdbd56a850d57cce2fdf43a438033e78f1e6b"
-go2rtc_version="v1.9.14"
+ring_mqtt_version="v5.10.0-dev"
+ring_mqtt_commit="6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1"
+node_version="v22.24.0"
 # Bump this when copied helpers or service contracts change, and keep the
 # matching requiredBackendVersion in Panel.qml in sync.
-backend_version=4
+backend_version=5
 plugin_id="bitshaker.ring-cameras"
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -19,12 +19,17 @@ lib_dir="$HOME/.local/lib/omarchy-ring"
 bin_dir="$HOME/.local/bin"
 unit_dir="$config_home/systemd/user"
 marker_file="$data_home/omarchy-ring/.installed"
-node_binary="${OMARCHY_RING_NODE_BINARY:-/usr/bin/node}"
-npm_cli="${OMARCHY_RING_NPM_CLI:-/usr/lib/node_modules/npm/bin/npm-cli.js}"
+node_dir="$data_home/omarchy-ring/node"
+node_shim="$bin_dir/omarchy-ring-node"
+system_node="${OMARCHY_RING_SYSTEM_NODE:-/usr/bin/node}"
+system_npm_cli="${OMARCHY_RING_SYSTEM_NPM_CLI:-/usr/lib/node_modules/npm/bin/npm-cli.js}"
+node_binary="${OMARCHY_RING_NODE_BINARY:-}"
+npm_cli="${OMARCHY_RING_NPM_CLI:-}"
 update=false
 plugin_manager=false
 fresh_install=false
 managed_go2rtc=false
+managed_node=false
 
 if [[ -f $marker_file ]] && grep -q '"managedGo2rtc":true' "$marker_file"; then
   managed_go2rtc=true
@@ -88,7 +93,7 @@ install_support_files() {
 }
 
 install_official_packages() {
-  local -a packages=(git curl nodejs-lts-jod npm mosquitto jq mpv ffmpeg qt6-multimedia)
+  local -a packages=(git curl mosquitto jq mpv ffmpeg qt6-multimedia)
   local -a missing=()
   local package
 
@@ -109,30 +114,90 @@ install_official_packages() {
   fi
 }
 
-verify_runtime() {
-  local node_version node_major
+runtime_supported() {
+  local candidate_node=$1 candidate_npm=$2 version major
 
-  [[ -x $node_binary ]] || {
-    echo "The supported system Node.js runtime is missing at $node_binary." >&2
-    exit 1
-  }
-  [[ -r $npm_cli ]] || {
-    echo "The system npm CLI is missing at $npm_cli." >&2
-    exit 1
-  }
+  [[ -x $candidate_node && -r $candidate_npm ]] || return 1
+  version=$("$candidate_node" --version 2>/dev/null) || return 1
+  major=${version#v}
+  major=${major%%.*}
+  case "$major" in
+    20|22|24) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
-  node_version=$($node_binary --version)
-  node_major=${node_version#v}
-  node_major=${node_major%%.*}
-  case "$node_major" in
-    20|22|24) ;;
+install_node() (
+  local asset checksum url temporary stage
+
+  case "$(uname -m)" in
+    x86_64)
+      asset="node-$node_version-linux-x64"
+      checksum="d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
+      ;;
+    aarch64)
+      asset="node-$node_version-linux-arm64"
+      checksum="2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152"
+      ;;
     *)
-      echo "Unsupported system Node.js version: $node_version." >&2
-      echo "The pinned Ring client supports Node.js 20, 22, or 24." >&2
+      echo "Unsupported architecture for the pinned Node.js runtime: $(uname -m)" >&2
       exit 1
       ;;
   esac
-  progress "Using supported system Node.js $node_version."
+
+  progress "Installing verified Node.js $node_version for this user…"
+  url="https://nodejs.org/dist/$node_version/$asset.tar.xz"
+  temporary=$(mktemp "$data_home/omarchy-ring/.node.XXXXXX")
+  stage=$(mktemp -d "$data_home/omarchy-ring/.node-stage.XXXXXX")
+  trap 'rm -rf -- "$temporary" "$stage"' EXIT
+  curl --fail --location --proto '=https' --tlsv1.2 "$url" --output "$temporary"
+  printf '%s  %s\n' "$checksum" "$temporary" | sha256sum --check --status || {
+    echo "The downloaded Node.js checksum did not match; refusing to install it." >&2
+    exit 1
+  }
+  tar -xJf "$temporary" -C "$stage" --strip-components=1
+  rm -rf -- "$node_dir"
+  mv -- "$stage" "$node_dir"
+)
+
+resolve_runtime() {
+  local managed_node_binary="$node_dir/bin/node"
+  local managed_npm_cli="$node_dir/lib/node_modules/npm/bin/npm-cli.js"
+
+  if [[ -n $node_binary || -n $npm_cli ]]; then
+    node_binary="${node_binary:-$system_node}"
+    npm_cli="${npm_cli:-$system_npm_cli}"
+    runtime_supported "$node_binary" "$npm_cli" || {
+      echo "The Node.js runtime selected by OMARCHY_RING_NODE_BINARY/OMARCHY_RING_NPM_CLI is missing or unsupported." >&2
+      echo "The pinned Ring client supports Node.js 20, 22, or 24." >&2
+      exit 1
+    }
+  elif runtime_supported "$system_node" "$system_npm_cli"; then
+    node_binary=$system_node
+    npm_cli=$system_npm_cli
+  else
+    progress "No supported system Node.js was found; using a private runtime for this plugin…"
+    runtime_supported "$managed_node_binary" "$managed_npm_cli" || install_node
+    node_binary=$managed_node_binary
+    npm_cli=$managed_npm_cli
+    managed_node=true
+    runtime_supported "$node_binary" "$npm_cli" || {
+      echo "The private Node.js runtime at $node_dir is unusable." >&2
+      exit 1
+    }
+  fi
+
+  if [[ $node_binary == "$node_dir/"* || $npm_cli == "$node_dir/"* ]]; then
+    managed_node=true
+  fi
+  if [[ $managed_node == false && -d $node_dir ]]; then
+    progress "Removing the private Node.js runtime that the system runtime replaces…"
+    rm -rf -- "$node_dir"
+  fi
+
+  printf '#!/bin/sh\nexec %q "$@"\n' "$node_binary" >"$node_shim"
+  chmod 755 "$node_shim"
+  progress "Using supported Node.js $("$node_binary" --version) at $node_binary."
 }
 
 npm_command() {
@@ -166,41 +231,29 @@ audit_dependencies() {
   fi
 }
 
-install_go2rtc() {
-  local asset checksum url temporary
-
-  PATH="$bin_dir:$PATH"
-  export PATH
-  command -v go2rtc >/dev/null && return 0
+install_streaming_helper() {
+  local asset
 
   case "$(uname -m)" in
-    x86_64)
-      asset="go2rtc_linux_amd64"
-      checksum="32d616af226bd731678ffde328b94cfb94e30339bfefc469cfb76323144615a6"
-      ;;
-    aarch64)
-      asset="go2rtc_linux_arm64"
-      checksum="359fabade8a7a51e81a55fe6df6b0ef81764a5e1d63179577534eaaa71904b50"
-      ;;
+    x86_64) asset="ringstream_linux_amd64" ;;
+    aarch64) asset="ringstream_linux_arm64" ;;
     *)
-      echo "Unsupported architecture for the pinned go2rtc binary: $(uname -m)" >&2
+      echo "Unsupported architecture for the ring-mqtt streaming helper: $(uname -m)" >&2
       exit 1
       ;;
   esac
 
-  progress "Installing verified go2rtc $go2rtc_version for this user…"
-  url="https://github.com/AlexxIT/go2rtc/releases/download/$go2rtc_version/$asset"
-  temporary=$(mktemp "$data_home/omarchy-ring/.go2rtc.XXXXXX")
-  trap 'rm -f -- "$temporary"' RETURN
-  curl --fail --location --proto '=https' --tlsv1.2 "$url" --output "$temporary"
-  printf '%s  %s\n' "$checksum" "$temporary" | sha256sum --check --status || {
-    echo "The downloaded go2rtc checksum did not match; refusing to install it." >&2
+  [[ -f $ring_dir/ringstream/bin/$asset ]] || {
+    echo "The verified ring-mqtt checkout does not contain $asset." >&2
     exit 1
   }
-  install -m 755 "$temporary" "$bin_dir/go2rtc"
-  managed_go2rtc=true
-  rm -f -- "$temporary"
-  trap - RETURN
+
+  progress "Installing the ring-mqtt streaming helper…"
+  git -C "$ring_dir" diff --quiet "$ring_mqtt_commit" -- "ringstream/bin/$asset" || {
+    echo "The bundled streaming helper differs from the pinned checkout." >&2
+    exit 1
+  }
+  install -m 755 "$ring_dir/ringstream/bin/$asset" "$ring_dir/ringstream/ringstream"
 }
 
 install_ring_mqtt() {
@@ -247,11 +300,11 @@ install_ring_mqtt() {
   git -C "$ring_dir" config core.fileMode false
   mkdir -p "$ring_dir/config"
   chmod 700 "$ring_dir/config"
-  chmod 755 "$ring_dir/scripts/start-stream.sh" "$ring_dir/scripts/monitor-stream.sh"
 
   progress "Installing pinned ring-mqtt runtime dependencies…"
   npm_command --prefix "$ring_dir" ci --omit=dev --no-audit --ignore-scripts
   audit_dependencies
+  install_streaming_helper
 
   if [[ $fresh_install == true || ! -f $ring_dir/config.json ]]; then
     install -m 600 "$lib_dir/ring-mqtt.json" "$ring_dir/config.json"
@@ -268,22 +321,22 @@ start_services() {
   systemctl --user enable omarchy-ring-bridge.service
   systemctl --user restart omarchy-ring-bridge.service
 
-  if [[ -s $ring_dir/ring-state.json ]]; then
+  if [[ -s $ring_dir/ring-state.json ]] && "$node_shim" "$lib_dir/auth-helper.mjs" status \
+      | jq -e '.authenticated == true' >/dev/null; then
     systemctl --user enable omarchy-ring-mqtt.service
     systemctl --user restart omarchy-ring-mqtt.service
   else
     systemctl --user disable --now omarchy-ring-mqtt.service >/dev/null 2>&1 || true
   fi
 
-  printf '{"pluginId":"%s","backendVersion":%s,"ringMqtt":"%s","ringMqttCommit":"%s","go2rtc":"%s","managedGo2rtc":%s}\n' \
-    "$plugin_id" "$backend_version" "$ring_mqtt_version" "$ring_mqtt_commit" "$go2rtc_version" "$managed_go2rtc" >"$marker_file"
+  printf '{"pluginId":"%s","backendVersion":%s,"ringMqtt":"%s","ringMqttCommit":"%s","managedGo2rtc":%s,"managedNode":%s}\n' \
+    "$plugin_id" "$backend_version" "$ring_mqtt_version" "$ring_mqtt_commit" "$managed_go2rtc" "$managed_node" >"$marker_file"
   chmod 600 "$marker_file"
   progress "Backend installed. Return to the Ring panel to sign in."
 }
 
 install_support_files
 install_official_packages
-verify_runtime
-install_go2rtc
+resolve_runtime
 install_ring_mqtt
 start_services

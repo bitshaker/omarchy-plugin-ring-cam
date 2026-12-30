@@ -82,6 +82,7 @@ test("manager removal cleanup deletes only plugin-owned state", async () => {
   await writeFile(join(stubs, "systemctl"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   await writeFile(join(pluginData, ".installed"), '{"managedGo2rtc":false}\n');
   await writeFile(join(home, ".local", "bin", "omarchy-ring"), "owned\n");
+  await writeFile(join(home, ".local", "bin", "omarchy-ring-node"), "owned\n");
   await writeFile(join(home, ".local", "bin", "go2rtc"), "pre-existing\n");
   await writeFile(join(home, "keep-me"), "unrelated\n");
 
@@ -103,6 +104,7 @@ test("manager removal cleanup deletes only plugin-owned state", async () => {
   assert.equal(await exists(join(cache, "omarchy-ring")), false);
   assert.equal(await exists(join(home, ".local", "lib", "omarchy-ring")), false);
   assert.equal(await exists(join(home, ".local", "bin", "omarchy-ring")), false);
+  assert.equal(await exists(join(home, ".local", "bin", "omarchy-ring-node")), false);
   assert.equal(await exists(join(home, ".local", "bin", "go2rtc")), true);
   assert.equal(await exists(join(home, "keep-me")), true);
 });

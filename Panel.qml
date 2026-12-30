@@ -21,7 +21,8 @@ Panel {
   readonly property string statePath: stateHome + "/omarchy-ring/state.json"
   readonly property string viewedEventsPath: stateHome + "/omarchy-ring/viewed-events.json"
   readonly property string authHelperPath: Quickshell.env("HOME") + "/.local/lib/omarchy-ring/auth-helper.mjs"
-  readonly property int requiredBackendVersion: 4
+  readonly property string nodeBinary: Quickshell.env("HOME") + "/.local/bin/omarchy-ring-node"
+  readonly property int requiredBackendVersion: 5
   property var bridgeState: ({ connected: false, cameras: [], lastEvent: null })
   property bool backendInstalled: false
   property int installedBackendVersion: 0
@@ -273,9 +274,8 @@ Panel {
     var marker = ({})
     try { marker = JSON.parse(String(raw || "{}")) } catch (error) {}
     var markerVersion = Number(marker.backendVersion || 0)
-    backendInstalled = true
     installedBackendVersion = isNaN(markerVersion) ? 0 : Math.max(0, markerVersion)
-    setupBusy = false
+    backendInstalled = true
     setupMessage = backendUpdateAvailable
       ? "The Ring plugin was updated and its local backend needs to be refreshed."
       : "Backend installed. Sign in to Ring to finish setup."
@@ -288,11 +288,14 @@ Panel {
   }
 
   function checkAuthentication() {
+    // Older installs do not have the runtime launcher yet.
+    if (root.backendUpdateAvailable || root.setupBusy) return
     if (!authStatusProcess.running) authStatusProcess.running = true
   }
 
   function beginAuthentication() {
     stopPlayback()
+    if (root.backendUpdateAvailable || root.setupBusy) return
     if (authProcess.running) authProcess.running = false
     authTimeout.stop()
     authBusy = false
@@ -784,7 +787,7 @@ Panel {
   Timer {
     interval: 1500
     repeat: true
-    running: !root.backendInstalled || root.setupBusy
+    running: !root.backendInstalled
     triggeredOnStart: true
     onTriggered: installMarkerFile.reload()
   }
@@ -937,7 +940,7 @@ Panel {
 
   Process {
     id: authStatusProcess
-    command: ["/usr/bin/node", root.authHelperPath, "status"]
+    command: [root.nodeBinary, root.authHelperPath, "status"]
     running: false
     stdout: SplitParser { onRead: function(line) { root.handleAuthMessage(line) } }
     onExited: function(exitCode) {
@@ -950,7 +953,7 @@ Panel {
 
   Process {
     id: authProcess
-    command: ["/usr/bin/node", root.authHelperPath]
+    command: [root.nodeBinary, root.authHelperPath]
     running: false
     stdinEnabled: true
     stdout: SplitParser { onRead: function(line) { root.handleAuthMessage(line) } }
@@ -1034,6 +1037,7 @@ Panel {
 
             ActionButton {
               label: root.authenticated ? "Reconnect" : "Sign in"
+              enabled: !root.backendUpdateAvailable && !root.setupBusy
               onTriggered: root.beginAuthentication()
             }
 

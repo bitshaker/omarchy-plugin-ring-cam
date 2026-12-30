@@ -37,7 +37,8 @@ rm -f -- \
   "$unit_dir/omarchy-ring-mosquitto.service" \
   "$unit_dir/omarchy-ring-cleanup.service" \
   "$unit_dir/omarchy-ring-cleanup.path" \
-  "$HOME/.local/bin/omarchy-ring"
+  "$HOME/.local/bin/omarchy-ring" \
+  "$HOME/.local/bin/omarchy-ring-node"
 
 if [[ $managed_go2rtc == true ]]; then
   rm -f -- "$HOME/.local/bin/go2rtc"
