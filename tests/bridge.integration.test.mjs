@@ -62,6 +62,7 @@ printf '%s\\n' "$*" >>"$NOTIFY_LOG"
   await chmod(join(fakeBin, 'omarchy-notification-send'), 0o755);
 
   const configPath = join(configDir, 'config.json');
+  await writeFile(join(configDir, 'rtsp.json'), JSON.stringify({ username: 'viewer', password: 'fixture' }));
   await writeFile(configPath, JSON.stringify({
     mqttHost: '127.0.0.1',
     mqttPort: 1883,
@@ -107,8 +108,8 @@ printf '%s\\n' "$*" >>"$NOTIFY_LOG"
   assert.equal(state.cameras[0].eventSelection.status, 'ready');
   assert.equal(state.cameras[0].eventSelection.revision, 1);
   assert.equal(JSON.stringify(state).includes('private-signed-url'), false);
-  assert.equal(state.cameras[0].streamUrl, 'rtsp://127.0.0.1:8554/cam12345_live');
-  assert.equal(state.cameras[0].eventStreamUrl, 'rtsp://127.0.0.1:8554/cam12345_event');
+  assert.equal(state.cameras[0].streamUrl, 'rtsp://viewer:fixture@127.0.0.1:8554/cam12345_live');
+  assert.equal(state.cameras[0].eventStreamUrl, 'rtsp://viewer:fixture@127.0.0.1:8554/cam12345_event');
 
   const snapshot = await waitFor(() => readFile(join(cacheDir, 'omarchy-ring', 'snapshots', 'cam12345.jpg')));
   assert.equal(snapshot[0], 0xff);

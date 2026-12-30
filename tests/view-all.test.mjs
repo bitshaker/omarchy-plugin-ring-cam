@@ -27,14 +27,23 @@ async function runViewAll(cameras) {
   await Promise.all([mkdir(fakeBin), mkdir(stateDir, { recursive: true })]);
 
   await writeFile(join(stateDir, 'state.json'), JSON.stringify({ cameras }));
-  const fakeUwsm = join(fakeBin, 'uwsm-app');
-  await writeFile(fakeUwsm, '#!/bin/bash\nprintf \'%s\\n\' "$@" >"$VIEW_LOG"\n');
-  await chmod(fakeUwsm, 0o755);
+  const fakeMpv = join(fakeBin, 'mpv');
+  await writeFile(fakeMpv, `#!/bin/bash
+{
+  printf '%s\\n' "$@"
+  echo '--private-input--'
+  cat <&3
+  cat <&4
+} >"$VIEW_LOG.tmp"
+mv "$VIEW_LOG.tmp" "$VIEW_LOG"
+`);
+  await chmod(fakeMpv, 0o755);
   const fakeFfprobe = join(fakeBin, 'ffprobe');
   await writeFile(fakeFfprobe, `#!/bin/bash
-url="\${!#}"
+[[ "$*" == *"rtsp://"* ]] && exit 2
+url=$(cat)
 if [[ "|$RESPONSIVE_URLS|" == *"|$url|"* ]]; then
-  printf 'video\\n'
+  printf 'video\n'
   exit 0
 fi
 exit 1
@@ -47,7 +56,7 @@ exit 1
       PATH: `${fakeBin}:${process.env.PATH}`,
       XDG_STATE_HOME: join(root, 'state'),
       VIEW_LOG: viewLog,
-      OMARCHY_RING_PROBE_TIMEOUT_SECONDS: '1',
+      OMARCHY_RING_PROBE_TIMEOUT_SECONDS: '2',
       OMARCHY_RING_PROBE_HANDOFF_SECONDS: '0',
       RESPONSIVE_URLS: cameras
         .filter(camera => camera.probeResponsive !== false)
@@ -66,7 +75,9 @@ test('view-all opens one vertical grid without offline cameras', async () => {
       { id: 'back', name: 'Back', online: true, streamUrl: 'rtsp://camera/back' }
   ]);
 
-  assert.match(args, /^--\nmpv\n/m);
+  const argv = args.split('--private-input--')[0];
+  assert.doesNotMatch(argv, /rtsp:\/\//);
+  assert.match(argv, /--playlist=\/dev\/fd\/3/);
   assert.match(args, /--force-window=immediate/);
   assert.match(args, /--osd-align-x=center/);
   assert.match(args, /--osd-align-y=center/);

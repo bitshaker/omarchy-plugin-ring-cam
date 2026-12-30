@@ -103,10 +103,13 @@ export function resolveCameraOnline(healthOnline, integrationOnline) {
 
 export function buildStreamUrl(cameraId, suppliedUrl, config = {}) {
   const requestedHost = String(config.rtspHost || '').trim();
+  if (requestedHost === '127.0.0.1:8554' && config.rtspPassword)
+    suppliedUrl = '';
   let url;
 
   try {
     url = new URL(String(suppliedUrl || ''));
+    if (url.protocol !== 'rtsp:' && url.protocol !== 'rtsps:') throw new Error('Invalid stream protocol');
   } catch {
     const host = requestedHost || '127.0.0.1:8554';
     url = new URL(`${host.includes('://') ? host : `rtsp://${host}`}/${cameraId}_live`);
@@ -114,6 +117,9 @@ export function buildStreamUrl(cameraId, suppliedUrl, config = {}) {
 
   if (requestedHost) {
     const replacement = new URL(requestedHost.includes('://') ? requestedHost : `rtsp://${requestedHost}`);
+    // Never forward credentials from cached state or MQTT to a different endpoint.
+    url.username = '';
+    url.password = '';
     url.protocol = replacement.protocol || 'rtsp:';
     url.hostname = replacement.hostname;
     url.port = replacement.port;

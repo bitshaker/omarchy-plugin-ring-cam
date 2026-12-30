@@ -48,6 +48,13 @@ async function loadConfig() {
   config.mqttPort ||= 1883;
   config.topicPrefix ||= 'ring';
   config.rtspHost ||= '127.0.0.1:8554';
+  if (/^(?:rtsp:\/\/)?(?:localhost|127\.0\.0\.1):8554\/?$/i.test(config.rtspHost)) {
+    const { username, password } = JSON.parse(await readFile(join(dirname(configPath), 'rtsp.json'), 'utf8'));
+    if (!username || !password) throw new Error('Missing local RTSP credentials');
+    config.rtspHost = '127.0.0.1:8554';
+    config.rtspUsername = username;
+    config.rtspPassword = password;
+  }
   config.notifyMotion = config.notifyMotion !== false;
   config.notifyDing = config.notifyDing !== false;
 }

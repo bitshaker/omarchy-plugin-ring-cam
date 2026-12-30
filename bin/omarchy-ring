@@ -122,6 +122,23 @@ select_event() {
   exit 1
 }
 
+# Do not place private RTSP URLs in ps, shell commands or service arguments.
+# The playlist, mpv configuration and FFmpeg concat input each accept one
+# record per line. Reject characters that can add records or break quoting.
+check_stream_url() {
+  [[ $1 =~ ^rtsps?:// && $1 != *[[:cntrl:]]* && $1 != *"'"* && $1 != *'"'* && $1 != *'\'* ]] ||
+    { echo "Invalid RTSP stream address." >&2; return 1; }
+}
+
+play_streams() {
+  local playlist=$1 extras=$2
+  shift 2
+  # A systemd launcher does not forward these private descriptors.
+  setsid mpv --no-config --no-terminal --no-resume-playback "$@" \
+    --include=/dev/fd/4 --playlist=/dev/fd/3 \
+    3< <(printf '%s\n' "$playlist") 4< <(printf '%s' "$extras") >/dev/null 2>&1 &
+}
+
 capture_event_thumbnail() {
   local camera_id=${1:?camera id is required}
   local target=${2:?thumbnail output path is required}
@@ -140,17 +157,20 @@ capture_event_thumbnail() {
     exit 1
   fi
   mkdir -p "$resolved_dir"
-  temporary="$resolved_target.tmp.$$"
+  check_stream_url "$url"
+  temporary=$(mktemp "$resolved_dir/.thumbnail.XXXXXXXX")
   for attempt in 1 2 3; do
-    if ffmpeg -nostdin -hide_banner -loglevel error -rtsp_transport tcp \
-        -i "$url" -frames:v 1 -q:v 3 -f image2 -y "$temporary"; then
+    if printf "ffconcat version 1.0\nfile '%s'\noption rtsp_transport tcp\n" "$url" |
+        ffmpeg -nostdin -hide_banner -loglevel error -f concat -safe 0 \
+          -protocol_whitelist pipe,tcp,tls,rtp,udp -i pipe:0 -frames:v 1 -q:v 3 -f image2 -y "$temporary" 2>/dev/null &&
+        [[ -s $temporary ]]; then
       chmod 600 "$temporary"
       mv -f -- "$temporary" "$resolved_target"
       return
     fi
-    rm -f -- "$temporary"
     sleep 1
   done
+  rm -f -- "$temporary"
   exit 1
 }
 
@@ -165,12 +185,11 @@ view_camera() {
     exit 1
   fi
 
-  setsid uwsm-app -- mpv \
-    --no-terminal \
+  check_stream_url "$url"
+  play_streams "$url" "" \
     --force-window=yes \
     --profile=low-latency \
-    --title="Ring · $name" \
-    "$url" >/dev/null 2>&1 &
+    --title="Ring · $name"
 }
 
 view_all_cameras() {
@@ -181,7 +200,8 @@ view_all_cameras() {
   local probe_handoff_seconds="${OMARCHY_RING_PROBE_HANDOFF_SECONDS:-3}"
   local -a ids=() candidate_ids=() candidate_urls=() probe_pids=() probe_logs=()
   local -a responsive=()
-  local -a available_ids=() urls=() external_args=()
+  local -a available_ids=() urls=()
+  local extras=""
 
   stop_stream_probes() {
     trap - EXIT INT TERM
@@ -201,6 +221,7 @@ view_all_cameras() {
     camera=$(camera_json "$id")
     url=$(jq -r '.streamUrl // empty' <<<"$camera")
     if [[ -n $url ]]; then
+      check_stream_url "$url"
       candidate_ids+=("$id")
       candidate_urls+=("$url")
     fi
@@ -213,8 +234,8 @@ view_all_cameras() {
     probe_logs[index]=$(mktemp "${TMPDIR:-/tmp}/omarchy-ring-probe.XXXXXX")
     ffprobe -v error -rtsp_transport tcp -select_streams v:0 \
       -show_frames -show_entries frame=media_type \
-      -of default=noprint_wrappers=1:nokey=1 "${candidate_urls[index]}" \
-      >"${probe_logs[index]}" 2>/dev/null &
+      -of default=noprint_wrappers=1:nokey=1 -/i /dev/stdin \
+      < <(printf '%s' "${candidate_urls[index]}") >"${probe_logs[index]}" 2>/dev/null &
     probe_pids[index]=$!
   done
   trap stop_stream_probes EXIT INT TERM
@@ -277,13 +298,12 @@ view_all_cameras() {
     [[ -n $layout ]] && layout+="|"
     layout+="${x_position}_$((row * 360))"
     if ((index > 0)); then
-      external_args+=("--external-file=${urls[index]}")
+      extras+="external-file=\"${urls[index]}\""$'\n'
     fi
   done
   graph+="${stack_inputs}xstack=inputs=$count:layout=$layout:fill=black[vo]"
 
-  setsid uwsm-app -- mpv \
-    --no-terminal \
+  play_streams "${urls[0]}" "$extras" \
     --force-window=immediate \
     --profile=low-latency \
     --autofit-larger=1200x800 \
@@ -292,9 +312,7 @@ view_all_cameras() {
     --osd-font-size=32 \
     --osd-msg1='${!time-pos:Loading camera streams…}' \
     --title="Ring · All cameras" \
-    "${external_args[@]}" \
-    "--lavfi-complex=$graph" \
-    "${urls[0]}" >/dev/null 2>&1 &
+    "--lavfi-complex=$graph"
   sleep "$probe_handoff_seconds"
   stop_stream_probes
 }

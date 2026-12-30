@@ -7,7 +7,7 @@ ring_mqtt_commit="6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1"
 node_version="v22.24.0"
 # Bump this when copied helpers or service contracts change, and keep the
 # matching requiredBackendVersion in Panel.qml in sync.
-backend_version=6
+backend_version=9
 plugin_id="bitshaker.ring-cam"
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -115,16 +115,14 @@ install_official_packages() {
 }
 
 runtime_supported() {
-  local candidate_node=$1 candidate_npm=$2 version major
+  local candidate_node=$1 candidate_npm=$2 version major minor patch
 
   [[ -x $candidate_node && -r $candidate_npm ]] || return 1
   version=$("$candidate_node" --version 2>/dev/null) || return 1
-  major=${version#v}
-  major=${major%%.*}
-  case "$major" in
-    20|22|24) return 0 ;;
-    *) return 1 ;;
-  esac
+  [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  IFS=. read -r major minor patch <<<"${version#v}"
+  # Intersection of the pinned Ring client and write-file-atomic 8 engines.
+  (( (major == 22 && (minor > 22 || (minor == 22 && patch >= 2))) || (major == 24 && minor >= 15) ))
 }
 
 install_node() (
@@ -169,7 +167,7 @@ resolve_runtime() {
     npm_cli="${npm_cli:-$system_npm_cli}"
     runtime_supported "$node_binary" "$npm_cli" || {
       echo "The Node.js runtime selected by OMARCHY_RING_NODE_BINARY/OMARCHY_RING_NPM_CLI is missing or unsupported." >&2
-      echo "The pinned Ring client supports Node.js 20, 22, or 24." >&2
+      echo "The pinned Ring client requires Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x)." >&2
       exit 1
     }
   elif runtime_supported "$system_node" "$system_npm_cli"; then
@@ -198,62 +196,6 @@ resolve_runtime() {
   printf '#!/bin/sh\nexec %q "$@"\n' "$node_binary" >"$node_shim"
   chmod 755 "$node_shim"
   progress "Using supported Node.js $("$node_binary" --version) at $node_binary."
-}
-
-npm_command() {
-  "$node_binary" "$npm_cli" "$@"
-}
-
-audit_dependencies() {
-  local audit_file summary critical high moderate low total
-  audit_file=$(mktemp "$data_home/omarchy-ring/.npm-audit.XXXXXX")
-
-  npm_command --prefix "$ring_dir" audit --omit=dev --json \
-    >"$audit_file" 2>/dev/null || true
-  summary=$(jq -er '
-    .metadata.vulnerabilities
-    | [.critical, .high, .moderate, .low, .total]
-    | @tsv
-  ' "$audit_file" 2>/dev/null) || summary=""
-  rm -f -- "$audit_file"
-
-  if [[ -z $summary ]]; then
-    progress "Dependency audit was unavailable; the verified pinned install will continue."
-    return
-  fi
-
-  IFS=$'\t' read -r critical high moderate low total <<<"$summary"
-  if ((total == 0)); then
-    progress "Dependency audit found no known production advisories."
-  else
-    progress "Dependency audit: $critical critical, $high high, $moderate moderate, $low low production advisories in pinned ring-mqtt $ring_mqtt_version."
-    progress "The plugin will not rewrite upstream's verified dependency lock automatically."
-  fi
-}
-
-install_streaming_helper() {
-  local asset
-
-  case "$(uname -m)" in
-    x86_64) asset="ringstream_linux_amd64" ;;
-    aarch64) asset="ringstream_linux_arm64" ;;
-    *)
-      echo "Unsupported architecture for the ring-mqtt streaming helper: $(uname -m)" >&2
-      exit 1
-      ;;
-  esac
-
-  [[ -f $ring_dir/ringstream/bin/$asset ]] || {
-    echo "The verified ring-mqtt checkout does not contain $asset." >&2
-    exit 1
-  }
-
-  progress "Installing the ring-mqtt streaming helper…"
-  git -C "$ring_dir" diff --quiet "$ring_mqtt_commit" -- "ringstream/bin/$asset" || {
-    echo "The bundled streaming helper differs from the pinned checkout." >&2
-    exit 1
-  }
-  install -m 755 "$ring_dir/ringstream/bin/$asset" "$ring_dir/ringstream/ringstream"
 }
 
 install_ring_mqtt() {
@@ -301,15 +243,16 @@ install_ring_mqtt() {
   mkdir -p "$ring_dir/config"
   chmod 700 "$ring_dir/config"
 
-  progress "Installing pinned ring-mqtt runtime dependencies…"
-  npm_command --prefix "$ring_dir" ci --omit=dev --no-audit --ignore-scripts
-  audit_dependencies
-  install_streaming_helper
+  progress "Installing verified Ring runtime dependencies…"
+  "$source_dir/scripts/install-runtime.sh" "$ring_dir" "$node_binary" "$npm_cli"
+  progress "Building the authenticated local streaming helper…"
+  "$source_dir/scripts/build-streamer.sh" "$ring_dir" "$ring_mqtt_commit" "$cache_home/omarchy-ring/build"
 
   if [[ $fresh_install == true || ! -f $ring_dir/config.json ]]; then
     install -m 600 "$lib_dir/ring-mqtt.json" "$ring_dir/config.json"
   fi
   chmod 600 "$ring_dir/config.json"
+  "$node_shim" "$source_dir/scripts/rtsp-security.mjs" "$config_home/omarchy-ring" "$ring_dir"
   [[ ! -f $ring_dir/ring-state.json ]] || chmod 600 "$ring_dir/ring-state.json"
 }
 

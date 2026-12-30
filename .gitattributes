@@ -1,0 +1,2 @@
+# Context lines in a unified diff have a required leading space, even on blank lines.
+runtime/ringstream/secure.patch whitespace=-blank-at-eol,-space-before-tab

@@ -1,0 +1,267 @@
+--- a/lib/streamer.js
++++ b/lib/streamer.js
+@@ -5,7 +5,10 @@
+ import { WebSocketServer } from 'ws'
+ import { dirname } from 'path'
+ import { fileURLToPath } from 'url'
+-import pathToFfmpeg from 'ffmpeg-for-homebridge'
++import { randomBytes } from 'node:crypto'
++import { readFileSync } from 'node:fs'
++import { homedir } from 'node:os'
++import { join } from 'node:path'
+ import debugModule from 'debug'
+ const debug = debugModule('ring-rtsp')
+ 
+@@ -14,6 +17,10 @@
+ // scripts and this process, and the socket replaces that job entirely.
+ const CONTROL_PORT = 51883
+ const CONTROL_PATH = '/ringstream'
++const controlKey = randomBytes(32).toString('hex')
++const configDir = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
++const { username, password } = JSON.parse(readFileSync(join(configDir, 'omarchy-ring', 'rtsp.json'), 'utf8'))
++if (!username || !password) throw new Error('Missing private RTSP credentials')
+ 
+ // Streamer supervises the ringstream helper, which serves every camera over
+ // RTSP and starts them on demand.
+@@ -56,7 +63,10 @@
+     }
+ 
+     startControlServer() {
+-        this.wss = new WebSocketServer({ host: '127.0.0.1', port: CONTROL_PORT, path: CONTROL_PATH })
++        this.wss = new WebSocketServer({
++            host: '127.0.0.1', port: CONTROL_PORT, path: CONTROL_PATH,
++            verifyClient: ({ req }) => req.headers.authorization === 'Bearer ' + controlKey
++        })
+ 
+         this.wss.on('connection', (socket) => {
+             debug('The stream helper connected to the control socket')
+@@ -175,16 +185,12 @@
+         const args = [
+             '-daemon',
+             '-control-url', `ws://127.0.0.1:${CONTROL_PORT}${CONTROL_PATH}`,
+-            '-rtsp-listen', ':8554',
+-            '-ffmpeg', pathToFfmpeg
++            '-rtsp-listen', '127.0.0.1:8554',
++            '-ffmpeg', '/usr/bin/ffmpeg'
+         ]
+ 
+-        if (utils.config().livestream_user && utils.config().livestream_pass) {
+-            args.push('-rtsp-user', utils.config().livestream_user)
+-            args.push('-rtsp-pass', utils.config().livestream_pass)
+-        }
+-
+-        this.process = spawn(helperPath, args, { env: process.env, stdio: 'pipe' })
++        const env = { ...process.env, RING_RTSP_USER: username, RING_RTSP_PASS: password, RING_CONTROL_KEY: controlKey }
++        this.process = spawn(helperPath, args, { env, stdio: 'pipe' })
+ 
+         this.process.on('spawn', () => {
+             debug('The ringstream helper was started successfully')
+--- a/ringstream/control.go
++++ b/ringstream/control.go
+@@ -3,6 +3,8 @@
+ import (
+ 	"fmt"
+ 	"log"
++	"net/http"
++	"os"
+ 	"sync"
+ 	"time"
+ 
+@@ -108,7 +110,7 @@
+ }
+ 
+ func (c *control) connect(stop <-chan struct{}) error {
+-	conn, _, err := websocket.DefaultDialer.Dial(c.url, nil)
++	conn, _, err := websocket.DefaultDialer.Dial(c.url, http.Header{"Authorization": {"Bearer " + os.Getenv("RING_CONTROL_KEY")}})
+ 	if err != nil {
+ 		return err
+ 	}
+--- a/ringstream/daemon.go
++++ b/ringstream/daemon.go
+@@ -1,6 +1,7 @@
+ package main
+ 
+ import (
++	"errors"
+ 	"log"
+ 	"os"
+ 	"os/signal"
+@@ -11,6 +12,10 @@
+ // replacing the process-per-stream model that needed go2rtc to run a shell
+ // script to bring a stream up.
+ func runDaemon(lg *log.Logger, controlURL, rtspAddr, rtspUser, rtspPass, ffmpegPath string) error {
++	rtspUser, rtspPass = os.Getenv("RING_RTSP_USER"), os.Getenv("RING_RTSP_PASS")
++	if rtspAddr != "127.0.0.1:8554" || rtspUser == "" || rtspPass == "" || os.Getenv("RING_CONTROL_KEY") == "" {
++		return errors.New("refusing insecure streaming configuration")
++	}
+ 	ctl := newControl(lg, controlURL)
+ 	srv := newStreamServer(lg, rtspAddr, rtspUser, rtspPass, ctl.activate(ffmpegPath))
+ 	srv.activateEvent = ctl.activateEvent(ffmpegPath)
+--- a/ringstream/event.go
++++ b/ringstream/event.go
+@@ -1,7 +1,8 @@
+ package main
+ 
+ import (
+-	"bufio"
++	"crypto/rand"
++	"encoding/hex"
+ 	"fmt"
+ 	"net"
+ 	"os/exec"
+@@ -56,13 +57,28 @@
+ 	lg := ss.lg
+ 	ss.mu.Unlock()
+ 
+-	publishURL := s.loopbackURL(ss.path)
++	// A recording URL is a signed Ring capability. Feed it through stdin instead
++	// of argv. Only accept one HTTPS file, with no concat directives or quoting.
++	if !strings.HasPrefix(info.recordingURL, "https://") || strings.ContainsAny(info.recordingURL, "'\r\n\x00") {
++		ss.finish(fmt.Errorf("invalid recording URL"))
++		return
++	}
++	key := make([]byte, 32)
++	if _, err := rand.Read(key); err != nil {
++		ss.finish(err)
++		return
++	}
++	ss.mu.Lock()
++	ss.publishKey = hex.EncodeToString(key)
++	publishURL := s.loopbackURL(ss.path, ss.publishKey)
++	ss.mu.Unlock()
+ 
+ 	// Without these ffmpeg's progress counter arrives as a line per update and
+ 	// buries anything worth reading.
+ 	args := []string{
+ 		"-hide_banner", "-loglevel", "warning", "-nostats",
+-		"-re", "-i", info.recordingURL,
++		"-re", "-f", "concat", "-safe", "0", "-protocol_whitelist", "pipe,https,tls,tcp",
++		"-i", "pipe:0",
+ 		"-map", "0:v", "-map", "0:a", "-map", "0:a",
+ 	}
+ 	if info.transcode {
+@@ -84,29 +100,13 @@
+ 		publishURL)
+ 
+ 	cmd := exec.Command(info.ffmpegPath, args...)
+-	stderr, err := cmd.StderrPipe()
+-	if err != nil {
+-		ss.finish(fmt.Errorf("ffmpeg stderr for %s: %w", ss.path, err))
+-		return
+-	}
++	cmd.Env = []string{"PATH=/usr/bin"}
++	cmd.Stdin = strings.NewReader("ffconcat version 1.0\nfile '" + info.recordingURL + "'\n")
+ 	if err := cmd.Start(); err != nil {
+ 		ss.finish(fmt.Errorf("start ffmpeg for %s: %w", ss.path, err))
+ 		return
+ 	}
+ 
+-	// ffmpeg's output was previously discarded, so a recording that failed to
+-	// play gave no clue why.
+-	goSafe(lg, "event ffmpeg output", func() {
+-		sc := bufio.NewScanner(stderr)
+-		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+-		sc.Split(scanLinesCR)
+-		for sc.Scan() {
+-			if line := strings.TrimSpace(sc.Text()); line != "" {
+-				lg.Printf("ffmpeg: %s", line)
+-			}
+-		}
+-	}, nil)
+-
+ 	what := info.description
+ 	if what == "" {
+ 		what = "a recorded event"
+@@ -170,14 +170,15 @@
+ // loopbackURL is where ffmpeg publishes. The server may listen on every
+ // interface, so the host is pinned to loopback rather than taken from the
+ // listen address.
+-func (s *streamServer) loopbackURL(path string) string {
++func (s *streamServer) loopbackURL(path, key string) string {
+ 	_, port, err := net.SplitHostPort(s.srv.RTSPAddress)
+ 	if err != nil || port == "" {
+ 		port = "8554"
+ 	}
+ 	auth := ""
+ 	if s.user != "" || s.pass != "" {
+-		auth = s.user + ":" + s.pass + "@"
++		// This single-use key can only publish to this pending event. It cannot read video.
++		auth = "publisher:" + key + "@"
+ 	}
+ 	return fmt.Sprintf("rtsp://%s127.0.0.1:%s/%s", auth, port, path)
+ }
+@@ -190,10 +191,6 @@
+ 
+ // OnAnnounce accepts the tracks ffmpeg is about to publish for an event.
+ func (s *streamServer) OnAnnounce(ctx *gortsplib.ServerHandlerOnAnnounceCtx) (*base.Response, error) {
+-	if !s.authorized(ctx.Conn, ctx.Request) {
+-		return &base.Response{StatusCode: base.StatusUnauthorized}, liberrors.ErrServerAuth{}
+-	}
+-
+ 	path := streamPath(ctx.Path)
+ 	s.mu.Lock()
+ 	ss := s.streams[path]
+@@ -206,6 +203,18 @@
+ 		return &base.Response{StatusCode: base.StatusNotFound}, fmt.Errorf("no playback waiting for %s", path)
+ 	}
+ 
++	if s.user != "" || s.pass != "" {
++		ss.mu.Lock()
++		ok := ss.publishKey != "" && ctx.Conn.VerifyCredentials(ctx.Request, "publisher", ss.publishKey)
++		if ok {
++			ss.publishKey = ""
++		}
++		ss.mu.Unlock()
++		if !ok {
++			return &base.Response{StatusCode: base.StatusUnauthorized}, liberrors.ErrServerAuth{}
++		}
++	}
++
+ 	stream := &gortsplib.ServerStream{
+ 		Server: s.srv,
+ 		Desc:   &description.Session{Medias: ctx.Description.Medias},
+--- a/ringstream/server.go
++++ b/ringstream/server.go
+@@ -74,9 +74,10 @@
+ 	playing     chan struct{}
+ 	playingOnce sync.Once
+ 
+-	stop      chan struct{}
+-	stopOnce  sync.Once
+-	publisher *gortsplib.ServerSession
++	stop       chan struct{}
++	stopOnce   sync.Once
++	publisher  *gortsplib.ServerSession
++	publishKey string
+ 
+ 	mu      sync.Mutex
+ 	readers int
+@@ -338,17 +339,23 @@
+ }
+ 
+ func (s *streamServer) OnSetup(ctx *gortsplib.ServerHandlerOnSetupCtx) (*base.Response, *gortsplib.ServerStream, error) {
+-	if !s.authorized(ctx.Conn, ctx.Request) {
+-		return &base.Response{StatusCode: base.StatusUnauthorized}, nil, liberrors.ErrServerAuth{}
+-	}
+-
+ 	// SETUP arrives from publishers as well as readers. gortsplib requires a nil
+ 	// stream for a publisher and panics inside its own session goroutine if it
+ 	// gets one, which no recover of ours can catch. It also must not go through
+ 	// obtain: the publisher is ffmpeg feeding a playback that is already
+ 	// running, not somebody asking for one to start.
+ 	if ctx.Session.State() == gortsplib.ServerSessionStatePreRecord {
+-		return &base.Response{StatusCode: base.StatusOK}, nil, nil
++		// Only the publisher already authenticated at ANNOUNCE can reach this state.
++		s.mu.Lock()
++		publisher := s.publishers[ctx.Session]
++		s.mu.Unlock()
++		if publisher != nil && publisher.path == streamPath(ctx.Path) {
++			return &base.Response{StatusCode: base.StatusOK}, nil, nil
++		}
++		return &base.Response{StatusCode: base.StatusUnauthorized}, nil, liberrors.ErrServerAuth{}
++	}
++	if !s.authorized(ctx.Conn, ctx.Request) {
++		return &base.Response{StatusCode: base.StatusUnauthorized}, nil, liberrors.ErrServerAuth{}
+ 	}
+ 
+ 	ss, err := s.obtain(streamPath(ctx.Path))
