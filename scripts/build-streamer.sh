@@ -20,8 +20,8 @@ mkdir -p "$cache_dir"
 verify() { printf '%s  %s\n' "$digest" "$1" | sha256sum --check --status; }
 if [[ ! -f $cache_dir/$archive ]] || ! verify "$cache_dir/$archive"; then
   echo "Downloading the verified $version build tools…"
-  curl -q --fail --location --proto '=https' --proto-redir '=https' --silent --show-error \
-    "https://go.dev/dl/$archive" --output "$stage/go.tar.gz"
+  bash "$source_dir/scripts/download-archive.sh" \
+    "https://go.dev/dl/$archive" "$stage/go.tar.gz" "$((96 * 1024 * 1024))"
   verify "$stage/go.tar.gz" || { echo "Go archive checksum mismatch." >&2; exit 1; }
   mv -fT "$stage/go.tar.gz" "$cache_dir/$archive"
 fi
