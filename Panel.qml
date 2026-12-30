@@ -86,11 +86,7 @@ Panel {
   readonly property bool bridgeConnected: bridgeState && bridgeState.connected === true
   readonly property bool showAuthForm: authStage !== "idle"
     || (authKnown && !authenticated && cameras.length === 0)
-  readonly property bool hasRecentEvent: {
-    if (!bridgeState || !bridgeState.lastEvent || !bridgeState.lastEvent.at) return false
-    var age = Date.now() - Date.parse(bridgeState.lastEvent.at)
-    return age >= 0 && age < 60000
-  }
+  readonly property bool hasRecentEvent: eventBadgeTimer.running
   readonly property string barTooltip: {
     if (parseError !== "") return "Ring Cameras — state error"
     if (!bridgeConnected) return "Ring Cameras — bridge offline"
@@ -214,11 +210,23 @@ Panel {
     })
   }
 
+  // Expire the bar dot at the event's deadline, even between fallback reads.
+  function updateEventBadge(event) {
+    var age = event && event.at ? Date.now() - Date.parse(event.at) : NaN
+    if (age >= 0 && age < 60000) {
+      eventBadgeTimer.interval = 60000 - age
+      eventBadgeTimer.restart()
+    } else {
+      eventBadgeTimer.stop()
+    }
+  }
+
   function applyState(raw) {
     try {
       var parsed = JSON.parse(String(raw || "{}"))
       bridgeState = parsed && typeof parsed === "object"
         ? parsed : ({ connected: false, cameras: [], lastEvent: null })
+      updateEventBadge(bridgeState.lastEvent)
       parseError = ""
       revision += 1
       if (!cameraById(selectedCameraId) && cameras.length > 0) {
@@ -781,12 +789,19 @@ Panel {
     onTriggered: installMarkerFile.reload()
   }
 
+  // stateFile watches for changes even while closed. Keep a missed-change fallback.
   Timer {
-    interval: 2500
+    id: stateRefreshTimer
+    interval: root.opened ? 2500 : 10000
     repeat: true
     running: true
     triggeredOnStart: true
     onTriggered: root.reloadState()
+  }
+
+  Timer {
+    id: eventBadgeTimer
+    repeat: false
   }
 
   Timer {
@@ -846,7 +861,9 @@ Panel {
 
   Timer {
     id: authStatusTimer
-    interval: 10000
+    // Reconnecting can leave a saved account in place during sign-in or 2FA.
+    interval: !root.opened && root.authKnown && root.authenticated
+      && root.authStage === "idle" && !root.authBusy ? 60000 : 10000
     repeat: true
     running: root.backendInstalled
     triggeredOnStart: true
