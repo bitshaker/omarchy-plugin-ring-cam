@@ -71,10 +71,8 @@ open_panel() {
 open_event_panel() {
   local camera_id=${1:?camera id is required}
   local event_id=${2:?event id is required}
-  local payload
-  payload=$(jq -cn --arg cameraId "$camera_id" --arg eventId "$event_id" \
-    '{cameraId:$cameraId,eventId:$eventId}')
-  omarchy-shell shell summon "$plugin_id" "$payload"
+  # The shell's generic summon drops payloads for bar widgets.
+  omarchy-shell "$plugin_id" openEvent "$camera_id" "$event_id"
 }
 
 select_event() {
@@ -359,8 +357,8 @@ test-notification)
     --app-name omarchy-ring \
     --urgency low \
     --glyph "\uf030" \
-    --exec "omarchy-ring open" \
-    "Ring Cameras" "Notification delivery is working"
+    "Ring Cameras" "Notification delivery is working" \
+    --exec omarchy-ring open
   ;;
 restart)
   systemctl --user restart omarchy-ring-mosquitto.service

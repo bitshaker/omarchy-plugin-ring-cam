@@ -1,13 +1,30 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, readlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
 
 const setupPath = new URL("../scripts/setup-native.sh", import.meta.url);
 const execFileAsync = promisify(execFile);
+
+// npm ci --ignore-scripts unpacks the module but skips its FFmpeg downloader.
+// Model the pinned module's lookup on every install, including updates.
+const installFixture = `elif [[ $2 == --prefix && $4 == ci ]]; then
+  package="$3/node_modules/ffmpeg-for-homebridge"
+  mkdir -p "$package"
+  rm -f "$package/ffmpeg"
+  printf '%s\\n' 'const path = __dirname + "/ffmpeg"; module.exports = require("node:fs").existsSync(path) ? path : undefined;' >"$package/index.js"`;
+
+async function assertPlaybackHelper(checkout) {
+  const { stdout } = await execFileAsync(process.execPath, ["-e",
+    'process.stdout.write(require("ffmpeg-for-homebridge"))'], { cwd: checkout });
+  assert.equal(stdout, join(checkout, "node_modules", "ffmpeg-for-homebridge", "ffmpeg"));
+  assert.equal(await readlink(stdout), "/usr/bin/ffmpeg");
+  const version = await execFileAsync(stdout, ["-version"]);
+  assert.match(version.stdout, /^ffmpeg version /);
+}
 
 test("manager setup is explicit, pinned, and prepares services in a safe order", async () => {
   const setup = await readFile(setupPath, "utf8");
@@ -28,7 +45,7 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /sha256sum --check --status/);
   assert.match(setup, /ring_mqtt_version="v5\.10\.0-dev"/);
   assert.match(setup, /ring_mqtt_commit="6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1"/);
-  assert.match(setup, /backend_version=7/);
+  assert.match(setup, /backend_version=8/);
   assert.match(setup, /node_binary="\$\{OMARCHY_RING_NODE_BINARY:-\}"/);
   assert.match(setup, /system_node="\$\{OMARCHY_RING_SYSTEM_NODE:-\/usr\/bin\/node\}"/);
   assert.match(setup, /20\|22\|24/);
@@ -85,6 +102,7 @@ if [[ $1 == --version ]]; then
   printf 'v22.24.0\\n'
 elif [[ $2 == status || $1 == */mqtt-security.mjs ]]; then
   exec "$TEST_NODE" "$@"
+${installFixture}
 elif [[ " $* " == *" audit "* ]]; then
   printf '{"metadata":{"vulnerabilities":{"critical":0,"high":0,"moderate":0,"low":0,"total":0}}}\\n'
 fi
@@ -132,7 +150,7 @@ exit 0
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   const systemctlCalls = await readFile(systemctlLog, "utf8");
   assert.equal(marker.pluginId, "bitshaker.ring-cam");
-  assert.equal(marker.backendVersion, 7);
+  assert.equal(marker.backendVersion, 8);
   assert.equal(marker.ringMqttCommit, "6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1");
   assert.equal(marker.managedGo2rtc, false);
   assert.equal(marker.managedNode, false);
@@ -151,6 +169,7 @@ exit 0
 
   // Re-run setup against the same home, including a stale wrapped sign-in.
   const checkout = join(data, "omarchy-ring", "ring-mqtt");
+  await assertPlaybackHelper(checkout);
   const stateFile = join(checkout, "ring-state.json");
   const configFile = join(checkout, "config.json");
   const configText = JSON.stringify({ mqtt_url: "mqtt://localhost:1884" });
@@ -161,6 +180,7 @@ exit 0
     await writeFile(stateFile, saved);
     await writeFile(systemctlLog, "");
     await setup("--update");
+    await assertPlaybackHelper(checkout);
     assert.equal(await readFile(stateFile, "utf8"), saved);
     assert.equal(await readFile(configFile, "utf8"), configText);
     const actions = await readFile(systemctlLog, "utf8");
@@ -223,6 +243,7 @@ if [[ $1 == --version ]]; then
   printf 'v22.24.0\\n'
 elif [[ $1 == */mqtt-security.mjs ]]; then
   exec "$TEST_NODE" "$@"
+${installFixture}
 elif [[ " $* " == *" audit "* ]]; then
   printf '{"metadata":{"vulnerabilities":{"critical":0,"high":0,"moderate":0,"low":0,"total":0}}}\\n'
 fi
@@ -284,7 +305,8 @@ exit 0
 
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   assert.equal(marker.managedNode, true, "a private runtime must be recorded for cleanup");
-  assert.equal(marker.backendVersion, 7);
+  assert.equal(marker.backendVersion, 8);
+  await assertPlaybackHelper(join(data, "omarchy-ring", "ring-mqtt"));
 
   for (const name of ["bridge", "mqtt"]) {
     const unit = await readFile(join(config, "systemd", "user", `omarchy-ring-${name}.service`), "utf8");

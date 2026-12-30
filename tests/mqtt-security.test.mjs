@@ -90,14 +90,19 @@ test('managed broker upgrade keeps roles private, preserves external settings, a
   await writeFile(join(selector, 'mosquitto_pub'), await readFile(join(client, 'mosquitto_pub')), { mode: 0o600 });
   const mqtt = (command, dir, args) => run(command,
     ['-h', '127.0.0.1', '-p', String(port), '-V', 'mqttv5', '-q', '1', ...args],
-    { env: { ...process.env, XDG_CONFIG_HOME: dir }, timeout: 5000 });
+    { env: { ...process.env, XDG_CONFIG_HOME: dir }, timeout: 8000 });
   const publish = (dir, topic, message) => mqtt('mosquitto_pub', dir, ['-r', '-t', topic, '-m', message]);
-  const subscribe = (dir, topic) => mqtt('mosquitto_sub', dir, ['-C', '1', '-W', '1', '-t', topic]);
+  // Mosquitto 2.1 can report a one-second timeout even after sending PUBACK.
+  // Successful reads end at the first message. Only denied reads need -W.
+  const subscribe = (dir, topic, wait = []) => mqtt('mosquitto_sub', dir, ['-C', '1', ...wait, '-t', topic]);
+  const expectNoMessage = (dir, topic) => assert.rejects(subscribe(dir, topic, ['-W', '4']),
+    { code: 27, stdout: '', killed: false });
   const camera = 'ring/synthetic/camera/fixture';
   const event = camera + '/motion/state';
   const command = camera + '/event_select/command';
-  await assert.rejects(publish(anonymous, event, 'invalid'));
-  await assert.rejects(subscribe(anonymous, event));
+  const refused = { stderr: /not authori[sz]ed/i, killed: false };
+  await assert.rejects(publish(anonymous, event, 'invalid'), refused);
+  await assert.rejects(subscribe(anonymous, event), refused);
   await publish(sourceDir, event, 'synthetic-event');
   assert.equal((await subscribe(observer, event)).stdout.trim(), 'synthetic-event');
   const discovery = 'homeassistant/camera/synthetic/fixture/config';
@@ -108,8 +113,7 @@ test('managed broker upgrade keeps roles private, preserves external settings, a
   assert.equal((await subscribe(observer, snapshot)).stdout.trim(), 'synthetic-snapshot');
   await publish(selector, command, 'Motion 1');
   assert.equal((await subscribe(sourceDir, command)).stdout.trim(), 'Motion 1');
-  await assert.rejects(subscribe(selector, event));
-  await assert.rejects(subscribe(observer, command));
+  await Promise.all([expectNoMessage(selector, event), expectNoMessage(observer, command)]);
   // MQTT clients can return success on a rejected PUBLISH; compare retained values.
   await publish(observer, event, 'denied').catch(() => {});
   await publish(observer, command, 'denied').catch(() => {});
@@ -117,5 +121,5 @@ test('managed broker upgrade keeps roles private, preserves external settings, a
   await publish(selector, camera + '/light/command', 'denied').catch(() => {});
   assert.equal((await subscribe(observer, event)).stdout.trim(), 'synthetic-event');
   assert.equal((await subscribe(sourceDir, command)).stdout.trim(), 'Motion 1');
-  await assert.rejects(subscribe(sourceDir, camera + '/light/command'));
+  await expectNoMessage(sourceDir, camera + '/light/command');
 });

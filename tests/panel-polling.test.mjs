@@ -68,7 +68,9 @@ test("notification and sign-in opens refresh immediately without overlapping sta
     controller: { show() {} },
     Qt: { callLater: callback => callback() },
     selectedCamera: { id: "porch" },
-    selectCamera: id => calls.push(id),
+    cameraById: id => id === "porch" ? { id } : null,
+    stopPlayback: () => calls.push("stop"),
+    selectCamera: () => assert.fail("opening a recording should not start live video"),
     openEventById: id => calls.push(id),
     beginAuthentication: () => calls.push("sign-in"),
     stateFile: { reload: () => calls.push("refresh") },
@@ -82,7 +84,10 @@ test("notification and sign-in opens refresh immediately without overlapping sta
   const open = runInNewContext(`${source}\nopen`, context);
   open(JSON.stringify({ cameraId: "porch", eventId: "ding-1" }));
   assert.equal(starts, 1);
-  assert.deepEqual(calls, ["porch", "refresh", "ding-1"]);
+  assert.equal(context.selectedCameraId, "porch");
+  assert.deepEqual(calls, ["stop", "refresh", "ding-1"]);
+  open(JSON.stringify({ cameraId: "unknown", eventId: "ding-1" }));
+  assert.deepEqual(calls, ["stop", "refresh", "ding-1"]);
   open(JSON.stringify({ authenticate: true }));
   assert.deepEqual(calls.slice(-2), ["refresh", "sign-in"]);
   assert.equal(starts, 1);

@@ -141,7 +141,7 @@ Advanced users can point `~/.config/omarchy-ring/config.json` at an existing MQT
 
 Use the Omarchy plugin manager to update the plugin repository. When an update includes new local helpers or services, the panel detects the backend version mismatch and shows **Update backend**. Backend versions remain pinned, so an upstream release cannot silently change the authentication or streaming contract. A future backend version is adopted only after its version and checksum are reviewed in `scripts/setup-native.sh`.
 
-Backend setup deliberately runs npm with the supported system Node.js runtime instead of a shell-specific Node override. Dependency install scripts are disabled: the plugin already supplies system FFmpeg, and protobuf's post-install script only emits a version-scheme warning. Setup also summarizes current production dependency advisories without automatically rewriting the verified upstream lockfile.
+Backend setup runs npm with the supported Node.js runtime and keeps dependency install scripts disabled. After each install or update, setup links the system FFmpeg executable into the private `ffmpeg-for-homebridge` package so `ringstream` can play recordings. If you already have backend v7, choose **Update backend** to install v8 with the playback and notification fixes. Setup also summarizes current production dependency advisories without automatically rewriting the verified upstream lockfile.
 
 ## Security and privacy
 
@@ -171,7 +171,7 @@ The Ring API used by `ring-mqtt` is unofficial and can change without notice. En
 ```sh
 omarchy plugin validate .
 qmllint -I "$OMARCHY_PATH/shell" BarWidget.qml Panel.qml
-node --test tests/*.test.mjs
+node --test --test-concurrency=1 tests/*.test.mjs
 bash -n install.sh bin/omarchy-ring scripts/setup-native.sh scripts/remove-backend.sh
 ```
 

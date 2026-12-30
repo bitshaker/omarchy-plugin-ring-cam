@@ -352,18 +352,22 @@ async function sendNotification(camera, event) {
   const args = [
     '--app-name', 'omarchy-ring',
     '--urgency', type === 'ding' ? 'normal' : 'low',
-    '--glyph', '\uf030',
-    '--exec', `omarchy-ring open-event ${camera.id} ${event.id}`
+    '--glyph', '\uf030'
   ];
   try {
     const snapshot = await stat(camera.snapshotPath);
     if (snapshot.size > 0) args.push('--image', camera.snapshotPath);
   } catch {}
-  args.push(headline, body);
+  // Omarchy takes every word after --exec as the click action's argv.
+  args.push(headline, body, '--exec', 'omarchy-ring', 'open-event', camera.id, event.id);
 
   const child = spawn('omarchy-notification-send', args, {
     detached: true,
     stdio: 'ignore'
+  });
+  child.on('error', () => console.error('Could not start the Omarchy notification sender.'));
+  child.on('exit', code => {
+    if (code !== 0) console.error('Omarchy notification delivery failed.');
   });
   child.unref();
 }
