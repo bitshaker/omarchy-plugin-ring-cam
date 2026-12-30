@@ -99,10 +99,15 @@ select_event() {
   topic="$(jq -r '.topicPrefix // "ring"' "$config_file")/$location_id/camera/$camera_id/event_select/command"
 
   local -a args=(-h "$mqtt_host" -p "$mqtt_port" -t "$topic" -m "$selector")
-  [[ -n $mqtt_username ]] && args+=(-u "$mqtt_username")
-  [[ -n $mqtt_password ]] && args+=(-P "$mqtt_password")
   baseline=$(jq -r '.eventSelection.revision // 0' <<<"$camera")
-  mosquitto_pub "${args[@]}"
+  if [[ ( $mqtt_host == 127.0.0.1 || $mqtt_host == localhost ) && $mqtt_port == 1883 ]]; then
+    args[1]=127.0.0.1
+    XDG_CONFIG_HOME="$config_home/omarchy-ring/mqtt-client" mosquitto_pub "${args[@]}"
+  else
+    [[ -n $mqtt_username ]] && args+=(-u "$mqtt_username")
+    [[ -n $mqtt_password ]] && args+=(-P "$mqtt_password")
+    mosquitto_pub "${args[@]}"
+  fi
 
   for attempt in {1..150}; do
     status=$(jq -r --arg id "$camera_id" --arg selector "$selector" --argjson baseline "$baseline" '

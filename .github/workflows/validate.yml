@@ -17,5 +17,7 @@ jobs:
           node-version: 22
       - name: Check shell syntax
         run: bash -n install.sh bin/omarchy-ring scripts/setup-native.sh scripts/remove-backend.sh
+      - name: Install MQTT test broker
+        run: sudo apt-get update && sudo apt-get install -y mosquitto mosquitto-clients
       - name: Run tests
-        run: node --test tests/*.test.mjs
+        run: node --test --test-concurrency=1 tests/*.test.mjs

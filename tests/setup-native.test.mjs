@@ -28,7 +28,7 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /sha256sum --check --status/);
   assert.match(setup, /ring_mqtt_version="v5\.10\.0-dev"/);
   assert.match(setup, /ring_mqtt_commit="6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1"/);
-  assert.match(setup, /backend_version=6/);
+  assert.match(setup, /backend_version=7/);
   assert.match(setup, /node_binary="\$\{OMARCHY_RING_NODE_BINARY:-\}"/);
   assert.match(setup, /system_node="\$\{OMARCHY_RING_SYSTEM_NODE:-\/usr\/bin\/node\}"/);
   assert.match(setup, /20\|22\|24/);
@@ -83,7 +83,7 @@ test("manager setup completes in an isolated home without terminal input", async
   await writeFile(join(stubs, "node"), `#!/bin/bash
 if [[ $1 == --version ]]; then
   printf 'v22.24.0\\n'
-elif [[ $2 == status ]]; then
+elif [[ $2 == status || $1 == */mqtt-security.mjs ]]; then
   exec "$TEST_NODE" "$@"
 elif [[ " $* " == *" audit "* ]]; then
   printf '{"metadata":{"vulnerabilities":{"critical":0,"high":0,"moderate":0,"low":0,"total":0}}}\\n'
@@ -117,7 +117,7 @@ exit 0
     XDG_STATE_HOME: state,
     XDG_DATA_HOME: data,
     XDG_CACHE_HOME: cache,
-    PATH: `${stubs}:/usr/bin`,
+    PATH: `${stubs}:${process.env.PATH}`,
     SYSTEMCTL_LOG: systemctlLog,
     TEST_NODE: process.execPath,
     OMARCHY_RING_SYSTEM_NODE: join(stubs, "node"),
@@ -132,7 +132,7 @@ exit 0
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   const systemctlCalls = await readFile(systemctlLog, "utf8");
   assert.equal(marker.pluginId, "bitshaker.ring-cam");
-  assert.equal(marker.backendVersion, 6);
+  assert.equal(marker.backendVersion, 7);
   assert.equal(marker.ringMqttCommit, "6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1");
   assert.equal(marker.managedGo2rtc, false);
   assert.equal(marker.managedNode, false);
@@ -194,7 +194,7 @@ test("manager setup rejects an explicitly selected unsupported Node.js runtime",
         XDG_STATE_HOME: state,
         XDG_DATA_HOME: data,
         XDG_CACHE_HOME: cache,
-        PATH: `${stubs}:/usr/bin`,
+        PATH: `${stubs}:${process.env.PATH}`,
         OMARCHY_RING_NODE_BINARY: join(stubs, "node"),
         OMARCHY_RING_NPM_CLI: join(stubs, "npm-cli.js"),
       },
@@ -221,6 +221,8 @@ test("manager setup falls back to a private runtime when the system Node.js is u
   const supportedNode = `#!/bin/bash
 if [[ $1 == --version ]]; then
   printf 'v22.24.0\\n'
+elif [[ $1 == */mqtt-security.mjs ]]; then
+  exec "$TEST_NODE" "$@"
 elif [[ " $* " == *" audit "* ]]; then
   printf '{"metadata":{"vulnerabilities":{"critical":0,"high":0,"moderate":0,"low":0,"total":0}}}\\n'
 fi
@@ -270,8 +272,9 @@ exit 0
       XDG_STATE_HOME: state,
       XDG_DATA_HOME: data,
       XDG_CACHE_HOME: cache,
-      PATH: `${stubs}:/usr/bin`,
+      PATH: `${stubs}:${process.env.PATH}`,
       SYSTEMCTL_LOG: systemctlLog,
+      TEST_NODE: process.execPath,
       OMARCHY_RING_SYSTEM_NODE: join(stubs, "system-node"),
       OMARCHY_RING_SYSTEM_NPM_CLI: join(stubs, "system-npm-cli.js"),
       OMARCHY_RING_NODE_BINARY: "",
@@ -281,7 +284,7 @@ exit 0
 
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   assert.equal(marker.managedNode, true, "a private runtime must be recorded for cleanup");
-  assert.equal(marker.backendVersion, 6);
+  assert.equal(marker.backendVersion, 7);
 
   for (const name of ["bridge", "mqtt"]) {
     const unit = await readFile(join(config, "systemd", "user", `omarchy-ring-${name}.service`), "utf8");
@@ -298,7 +301,7 @@ test("a bad private Node archive is rejected and staging files are removed", asy
   for (const name of ["systemctl", "pacman", "curl"])
     await writeFile(join(stubs, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const env = {
-    HOME: home, PATH: `${stubs}:/usr/bin`,
+    HOME: home, PATH: `${stubs}:${process.env.PATH}`,
     OMARCHY_RING_SYSTEM_NODE: join(home, "missing"),
   };
   await assert.rejects(execFileAsync("bash", [setupPath.pathname, "--plugin-manager"], { env }),

@@ -97,7 +97,7 @@ test("viewed event IDs persist atomically under XDG_STATE_HOME", async () => {
 test("the panel offers to refresh an outdated local backend", async () => {
   const panel = await readFile(panelPath, "utf8");
 
-  assert.match(panel, /readonly property int requiredBackendVersion: 6/);
+  assert.match(panel, /readonly property int requiredBackendVersion: 7/);
   assert.ok(panel.includes('command: [root.nodeBinary, root.authHelperPath, "status"]'));
   assert.ok(panel.includes('command: [root.nodeBinary, root.authHelperPath]'));
   assert.match(panel, /function checkAuthentication\(\) \{[^}]*if \(root\.backendUpdateAvailable \|\| root\.setupBusy\) return/);
