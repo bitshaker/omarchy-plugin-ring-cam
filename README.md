@@ -39,9 +39,9 @@ If you already updated the checkout in place and it identifies itself as `bitsha
 
 Open the new Ring icon and choose **Install backend**. The panel shows setup progress and, only when system packages are missing, opens Omarchy's graphical system-authentication prompt. You do not need to type or run a terminal command.
 
-Setup installs missing Arch packages (`git`, `curl`, `mosquitto`, `jq`, `mpv`, `ffmpeg`, and `qt6-multimedia`). It reuses system Node.js 20, 22, or 24 with npm when available. Otherwise it verifies the [Node.js 22.24.0 LTS archive](https://nodejs.org/en/blog/release/v22.24.0) against its published SHA-256 checksum and installs it privately under `~/.local/share/omarchy-ring/node/`. Your system Node.js packages stay in place.
+Setup installs missing Arch packages (`git`, `curl`, `mosquitto`, `jq`, `mpv`, `ffmpeg`, and `qt6-multimedia`). It reuses Node.js 22 (22.22.2 or later) or 24 (24.15.0 or later) with npm when available. Otherwise it verifies the [Node.js 22.24.0 LTS archive](https://nodejs.org/en/blog/release/v22.24.0) against its published SHA-256 checksum and installs it privately under `~/.local/share/omarchy-ring/node/`. Your system Node.js packages stay in place.
 
-For Ring sign-in, setup uses a [pinned development build of ring-mqtt 5.10.0](https://github.com/tsightler/ring-mqtt/tree/6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1) with the updated Ring client. It verifies the checkout before running `npm ci` and installs the bundled `ringstream` helper for x86-64 or ARM64. Existing users should choose **Update backend** in the panel after updating the plugin. If a previous sign-in saved an incomplete token, sign in again.
+For Ring sign-in, setup uses a [pinned development build of ring-mqtt 5.10.0](https://github.com/tsightler/ring-mqtt/tree/6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1) with the updated Ring client. Setup verifies the checkout, installs the plugin’s locked production packages with npm scripts disabled, and builds the streaming helper from that checkout. The first build downloads a checksum-verified Go toolchain for x86-64 or ARM64 and Go modules verified against `go.sum`. Build files are cached under `~/.cache/omarchy-ring/build/`. No system Go installation is required. Existing users should choose **Update backend** in the panel after updating the plugin. If a previous sign-in saved an incomplete token, sign in again.
 
 After native setup, open the Ring icon in the bar and sign in there. The panel handles Ring's 2FA challenge and keeps any error visible so you can correct it without reopening a terminal. `omarchy-ring authenticate` opens the same sign-in panel.
 
@@ -51,7 +51,9 @@ Your password and 2FA code travel to the local authentication helper over standa
 ~/.local/share/omarchy-ring/ring-mqtt/ring-state.json
 ```
 
-The file and parent service directory are user-owned. The installer sets the token file to mode `0600`.
+The file and parent service directory are user-owned. The installer sets the token file to mode `0600`. Backend updates may keep a private `ring-state.json.user-backup` and `config.json.user-backup` in that directory. Treat the entire directory as sensitive.
+
+Setup contacts GitHub for the pinned source, the npm registry for packages and advisory checks, and Go's download and module services for the build. It contacts nodejs.org if a private runtime is needed. At runtime the plugin uses Ring's cloud services and Google's push service. The bundled MQTT broker, RTSP server and streaming control channel use IPv4 loopback ports 1883, 8554 and 51883 respectively.
 
 ## Remove
 
@@ -64,7 +66,7 @@ Once the manager removes the plugin repository, its user-level cleanup watcher:
 - removes the runtime launcher, private Node.js installation, and any legacy `go2rtc` binary the plugin installed; and
 - leaves shared Arch packages installed so removal cannot break another application.
 
-The cleanup is deliberately scoped to paths named `omarchy-ring` and the plugin's own systemd units. Removing or merely disabling another plugin does not trigger it.
+Cleanup removes the plugin's configuration, service state, downloads, build cache and snapshots under `~/.config/omarchy-ring/`, `~/.local/state/omarchy-ring/`, `~/.local/share/omarchy-ring/` and `~/.cache/omarchy-ring/`. It also removes `~/.local/lib/omarchy-ring/`, the `omarchy-ring` and `omarchy-ring-node` launchers in `~/.local/bin/`, and the plugin's service and path units in `~/.config/systemd/user/`. The XDG directory variables apply where configured. Separate backups, shared package caches and system logs can remain. Disabling the widget alone keeps the backend and session.
 
 ## Usage
 
@@ -129,7 +131,7 @@ Restart the bridge after changing it:
 systemctl --user restart omarchy-ring-bridge.service
 ```
 
-If you add RTSP credentials, put the same values in the `livestream_user` and `livestream_pass` fields of `~/.local/share/omarchy-ring/ring-mqtt/config.json`, then restart both services.
+For the bundled streamer, leave the RTSP fields at their defaults. Setup creates a random local reader password in `~/.config/omarchy-ring/rtsp.json` with owner-only access and keeps it across updates. Existing local credentials are reused when the two configurations agree. If setup reports incomplete or conflicting credentials, check the username and password pairs in the bridge and upstream configuration files. External RTSP endpoints keep their own settings.
 
 ## Existing ring-mqtt or MQTT installations
 
@@ -141,15 +143,17 @@ Advanced users can point `~/.config/omarchy-ring/config.json` at an existing MQT
 
 Use the Omarchy plugin manager to update the plugin repository. When an update includes new local helpers or services, the panel detects the backend version mismatch and shows **Update backend**. Backend versions remain pinned, so an upstream release cannot silently change the authentication or streaming contract. A future backend version is adopted only after its version and checksum are reviewed in `scripts/setup-native.sh`.
 
-Backend setup runs npm with the supported Node.js runtime and keeps dependency install scripts disabled. After each install or update, setup links the system FFmpeg executable into the private `ffmpeg-for-homebridge` package so `ringstream` can play recordings. If you already have backend v7, choose **Update backend** to install v8 with the playback and notification fixes. Setup also summarizes current production dependency advisories without automatically rewriting the verified upstream lockfile.
+Choose **Update backend** to install backend v9. It uses system FFmpeg for recorded events and builds an authenticated version of the streaming helper. The first build can take a few minutes. Setup reports npm advisories for the actual runtime lock in `runtime/node/`. It leaves the upstream package files unchanged.
 
 ## Security and privacy
 
 - MQTT listens only on `127.0.0.1`; it is not exposed to the LAN. Anonymous connections are refused. The Ring source, read-only notification/snapshot bridge, and event-selection publisher use separate randomly generated credentials and topic ACLs. Passwords are stored in user-only files, not command arguments; the broker stores hashes. Other processes running as the same desktop user can still access that user’s private files. Existing users must choose **Update backend** to migrate the legacy broker.
 - Backend installation requires explicit consent from the panel; enabling the plugin alone does not install packages or execute privileged commands.
 - Missing official packages are installed through a graphical Polkit prompt. The plugin never uses an embedded password or requests unrestricted root access.
-- The private Node.js archive is checksum-verified before extraction. The streaming helper comes from the pinned upstream checkout.
-- Ring credentials are passed privately over standard input to the installed helper and are never saved or placed in process arguments.
+- The private Node.js and Go archives are checksum-verified before extraction. The plugin applies `runtime/ringstream/secure.patch` to the pinned source and builds with the reviewed Go dependency versions.
+- RTSP is restricted to `127.0.0.1:8554` and requires authentication for live and recorded video. The local control socket also requires authentication. Reader URLs stay in owner-only state files and are passed to media tools through private input streams. Processes running as your desktop user can read these files.
+- FFmpeg receives the signed Ring recording URL through standard input. It publishes using a one-time key scoped to that pending recording. The key is visible in FFmpeg’s process arguments and cannot read streams.
+- The password and 2FA code reach the local helper over standard input. The helper saves the Ring refresh token so the session can reconnect.
 - Refresh tokens, plugin state, and cached snapshots are stored in user-only paths.
 - Per-camera viewed-event IDs are stored in `~/.local/state/omarchy-ring/viewed-events.json` (or `$XDG_STATE_HOME/omarchy-ring/`).
 - Cached event snapshots live in `~/.cache/omarchy-ring/snapshots/`.
@@ -172,8 +176,11 @@ The Ring API used by `ring-mqtt` is unofficial and can change without notice. En
 omarchy plugin validate .
 qmllint -I "$OMARCHY_PATH/shell" BarWidget.qml Panel.qml
 node --test --test-concurrency=1 tests/*.test.mjs
-bash -n install.sh bin/omarchy-ring scripts/setup-native.sh scripts/remove-backend.sh
+for file in install.sh bin/omarchy-ring scripts/*.sh; do bash -n "$file" || exit 1; done
+npm audit --prefix runtime/node --omit=dev
 ```
+
+The CI runtime check installs the production lock in temporary storage, loads the Ring client and its WebRTC adapter, and builds and tests the patched streamer without a Ring account. The scoped `werift` override replaces the Ring client’s legacy version that pulls in the vulnerable `ip` package. Review the override and the streaming patch whenever the upstream commit changes.
 
 ## Publish
 

@@ -11,12 +11,14 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Check shell syntax
-        run: bash -n install.sh bin/omarchy-ring scripts/setup-native.sh scripts/remove-backend.sh
+        run: for file in install.sh bin/omarchy-ring scripts/*.sh; do bash -n "$file" || exit 1; done
       # Keep the test broker in a separate container; Ubuntu's host broker
       # profile restricts it to system configuration paths, not test fixtures.
       - name: Run tests with an isolated MQTT broker
@@ -24,3 +26,14 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -w /repo node:22-bookworm \
             bash -ec 'apt-get update && apt-get install -y --no-install-recommends mosquitto mosquitto-clients jq ffmpeg &&
               runuser -u node -- node --test --test-concurrency=1 tests/*.test.mjs'
+      - name: Validate the pinned production runtime without a Ring account
+        run: |
+          source_dir="$RUNNER_TEMP/ring-mqtt"
+          commit=$(sed -n 's/^ring_mqtt_commit="\([0-9a-f]\{40\}\)"$/\1/p' scripts/setup-native.sh)
+          test -n "$commit"
+          git init -q "$source_dir"
+          git -C "$source_dir" fetch --depth 1 https://github.com/tsightler/ring-mqtt.git "$commit"
+          git -C "$source_dir" checkout --detach "$commit"
+          scripts/install-runtime.sh "$source_dir" "$(command -v node)" "$(readlink -f "$(command -v npm)")"
+          npm audit --prefix runtime/node --omit=dev --audit-level=high
+          scripts/build-streamer.sh "$source_dir" "$commit" "$RUNNER_TEMP/ring-build" --test

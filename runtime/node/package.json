@@ -1,0 +1,28 @@
+{
+  "name": "omarchy-ring-runtime",
+  "version": "5.10.0",
+  "private": true,
+  "dependencies": {
+    "@tsightler/ring-client-api": "15.0.0-beta.2",
+    "body-parser": "2.4.0",
+    "chalk": "6.0.1",
+    "date-fns": "4.4.0",
+    "debug": "4.4.3",
+    "express": "5.3.0",
+    "is-online": "12.0.2",
+    "js-yaml": "5.6.2",
+    "minimist": "1.2.8",
+    "mqtt": "5.18.1",
+    "rxjs": "7.8.2",
+    "write-file-atomic": "8.0.0",
+    "ws": "8.23.4"
+  },
+  "overrides": {
+    "@tsightler/ring-client-api": {
+      "werift": "0.29.5"
+    }
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0"
+  }
+}

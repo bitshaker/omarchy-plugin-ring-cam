@@ -1,39 +1,34 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, readlink, writeFile } from "node:fs/promises";
+import { access, chmod, cp, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
 
-const setupPath = new URL("../scripts/setup-native.sh", import.meta.url);
+const originalSetup = new URL("../scripts/setup-native.sh", import.meta.url);
 const execFileAsync = promisify(execFile);
 
-// npm ci --ignore-scripts unpacks the module but skips its FFmpeg downloader.
-// Model the pinned module's lookup on every install, including updates.
-const installFixture = `elif [[ $2 == --prefix && $4 == ci ]]; then
-  package="$3/node_modules/ffmpeg-for-homebridge"
-  mkdir -p "$package"
-  rm -f "$package/ffmpeg"
-  printf '%s\\n' 'const path = __dirname + "/ffmpeg"; module.exports = require("node:fs").existsSync(path) ? path : undefined;' >"$package/index.js"`;
-
-async function assertPlaybackHelper(checkout) {
-  const { stdout } = await execFileAsync(process.execPath, ["-e",
-    'process.stdout.write(require("ffmpeg-for-homebridge"))'], { cwd: checkout });
-  assert.equal(stdout, join(checkout, "node_modules", "ffmpeg-for-homebridge", "ffmpeg"));
-  assert.equal(await readlink(stdout), "/usr/bin/ffmpeg");
-  const version = await execFileAsync(stdout, ["-version"]);
-  assert.match(version.stdout, /^ffmpeg version /);
+// Exercise setup and reinstallation without downloading a compiler or npm
+// packages. CI separately builds and tests the actual pinned runtime.
+async function isolatedSetup(home) {
+  const source = join(home, "plugin");
+  for (const name of ["bin", "bridge", "config", "scripts", "systemd"])
+    await cp(new URL("../" + name, import.meta.url), join(source, name), { recursive: true });
+  const scripts = join(source, "scripts");
+  await writeFile(join(scripts, "install-runtime.sh"), '#!/bin/bash\nmkdir -p "$1/node_modules"\n');
+  await writeFile(join(scripts, "build-streamer.sh"), '#!/bin/bash\necho helper >"$1/ringstream/ringstream"\n');
+  return join(scripts, "setup-native.sh");
 }
 
 test("manager setup is explicit, pinned, and prepares services in a safe order", async () => {
-  const setup = await readFile(setupPath, "utf8");
+  const setup = await readFile(originalSetup, "utf8");
   const supportIndex = setup.lastIndexOf("\ninstall_support_files\n");
   const packageIndex = setup.lastIndexOf("\ninstall_official_packages\n");
   const runtimeIndex = setup.lastIndexOf("\nresolve_runtime\n");
-  const helperIndex = setup.lastIndexOf("\n  install_streaming_helper\n");
+  const helperIndex = setup.indexOf('$source_dir/scripts/build-streamer.sh');
   const fetchIndex = setup.indexOf('git -C "$clone_stage" fetch --depth 1 origin "$ring_mqtt_commit"');
-  const npmIndex = setup.indexOf('npm_command --prefix "$ring_dir" ci --omit=dev --no-audit --ignore-scripts');
+  const npmIndex = setup.indexOf('$source_dir/scripts/install-runtime.sh');
   const serviceIndex = setup.lastIndexOf("\nstart_services\n");
   const startFunction = setup.slice(setup.indexOf("start_services()"), serviceIndex);
   const enabledServicesIndex = startFunction.indexOf("systemctl --user restart omarchy-ring-bridge.service");
@@ -45,10 +40,10 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /sha256sum --check --status/);
   assert.match(setup, /ring_mqtt_version="v5\.10\.0-dev"/);
   assert.match(setup, /ring_mqtt_commit="6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1"/);
-  assert.match(setup, /backend_version=8/);
+  assert.match(setup, /backend_version=9/);
   assert.match(setup, /node_binary="\$\{OMARCHY_RING_NODE_BINARY:-\}"/);
   assert.match(setup, /system_node="\$\{OMARCHY_RING_SYSTEM_NODE:-\/usr\/bin\/node\}"/);
-  assert.match(setup, /20\|22\|24/);
+  assert.match(setup, /major == 22.*major == 24/);
   assert.match(setup, /node_version="v22\.24\.0"/);
   assert.match(setup, /d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2/);
   assert.match(setup, /2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152/);
@@ -57,8 +52,9 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /managed_node == false && -d \$node_dir/, "a superseded private runtime must not linger");
   assert.doesNotMatch(setup, /nodejs-lts-jod/, "setup must not fight pacman over a conflicting Node.js package");
   assert.match(setup, /packages=\(git curl mosquitto jq mpv ffmpeg qt6-multimedia\)/);
-  assert.match(setup, /npm_command --prefix "\$ring_dir" ci --omit=dev --no-audit --ignore-scripts/);
-  assert.match(setup, /audit --omit=dev --json/);
+  const runtime = await readFile(new URL("../scripts/install-runtime.sh", import.meta.url), "utf8");
+  assert.match(runtime, /npm_command ci --omit=dev --ignore-scripts --no-audit/);
+  assert.match(runtime, /audit --omit=dev --json/);
   assert.match(setup, /clone_stage=\$\(mktemp -d/);
   assert.match(setup, /git -C "\$clone_stage" fetch --depth 1 origin "\$ring_mqtt_commit"/);
   assert.match(setup, /git -C "\$clone_stage" checkout --detach "\$ring_mqtt_commit"/);
@@ -71,7 +67,7 @@ test("manager setup is explicit, pinned, and prepares services in a safe order",
   assert.match(setup, /resolved_commit != "\$ring_mqtt_commit"/);
   assert.match(setup, /systemctl --user enable --now omarchy-ring-cleanup\.path/);
   assert.match(setup, /chmod 700 "\$ring_dir\/config"/);
-  assert.match(setup, /install -m 755 "\$ring_dir\/ringstream\/bin\/\$asset" "\$ring_dir\/ringstream\/ringstream"/);
+  assert.ok(setup.includes("scripts/rtsp-security.mjs"));
   assert.doesNotMatch(setup, /start-stream\.sh|monitor-stream\.sh/,
     "ring-mqtt 5.10.0 removed the go2rtc exec source and its shell scripts");
 
@@ -100,9 +96,8 @@ test("manager setup completes in an isolated home without terminal input", async
   await writeFile(join(stubs, "node"), `#!/bin/bash
 if [[ $1 == --version ]]; then
   printf 'v22.24.0\\n'
-elif [[ $2 == status || $1 == */mqtt-security.mjs ]]; then
+elif [[ $2 == status || $1 == */*-security.mjs ]]; then
   exec "$TEST_NODE" "$@"
-${installFixture}
 elif [[ " $* " == *" audit "* ]]; then
   printf '{"metadata":{"vulnerabilities":{"critical":0,"high":0,"moderate":0,"low":0,"total":0}}}\\n'
 fi
@@ -144,13 +139,14 @@ exit 0
     OMARCHY_RING_NPM_CLI: "",
     OMARCHY_RING_MQTT_DIR: "",
   };
-  const setup = (...args) => execFileAsync("bash", [setupPath.pathname, "--plugin-manager", ...args], { env });
+  const setupPath = await isolatedSetup(home);
+  const setup = (...args) => execFileAsync("bash", [setupPath, "--plugin-manager", ...args], { env });
   await setup();
 
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   const systemctlCalls = await readFile(systemctlLog, "utf8");
   assert.equal(marker.pluginId, "bitshaker.ring-cam");
-  assert.equal(marker.backendVersion, 8);
+  assert.equal(marker.backendVersion, 9);
   assert.equal(marker.ringMqttCommit, "6bd8ed692ccb8c2dd67bd8053ebacc17c7b399d1");
   assert.equal(marker.managedGo2rtc, false);
   assert.equal(marker.managedNode, false);
@@ -169,7 +165,7 @@ exit 0
 
   // Re-run setup against the same home, including a stale wrapped sign-in.
   const checkout = join(data, "omarchy-ring", "ring-mqtt");
-  await assertPlaybackHelper(checkout);
+  await access(join(config, "omarchy-ring", "rtsp.json"));
   const stateFile = join(checkout, "ring-state.json");
   const configFile = join(checkout, "config.json");
   const configText = JSON.stringify({ mqtt_url: "mqtt://localhost:1884" });
@@ -180,7 +176,7 @@ exit 0
     await writeFile(stateFile, saved);
     await writeFile(systemctlLog, "");
     await setup("--update");
-    await assertPlaybackHelper(checkout);
+    await access(join(config, "omarchy-ring", "rtsp.json"));
     assert.equal(await readFile(stateFile, "utf8"), saved);
     assert.equal(await readFile(configFile, "utf8"), configText);
     const actions = await readFile(systemctlLog, "utf8");
@@ -206,7 +202,7 @@ test("manager setup rejects an explicitly selected unsupported Node.js runtime",
     await chmod(join(stubs, command), 0o755);
 
   await assert.rejects(
-    execFileAsync("bash", [setupPath.pathname, "--plugin-manager"], {
+    execFileAsync("bash", [await isolatedSetup(home), "--plugin-manager"], {
       env: {
         ...process.env,
         HOME: home,
@@ -221,7 +217,7 @@ test("manager setup rejects an explicitly selected unsupported Node.js runtime",
     }),
     error => {
       assert.match(error.stderr, /OMARCHY_RING_NODE_BINARY\/OMARCHY_RING_NPM_CLI is missing or unsupported/);
-      assert.match(error.stderr, /supports Node\.js 20, 22, or 24/);
+      assert.match(error.stderr, /requires Node\.js 22\.22\.2/);
       return true;
     }
   );
@@ -239,11 +235,12 @@ test("manager setup falls back to a private runtime when the system Node.js is u
   const systemctlLog = join(home, "systemctl.log");
 
   const supportedNode = `#!/bin/bash
-if [[ $1 == --version ]]; then
+if [[ $1 == */rtsp-security.mjs ]]; then
+  exec "$TEST_NODE" "$@"
+elif [[ $1 == --version ]]; then
   printf 'v22.24.0\\n'
 elif [[ $1 == */mqtt-security.mjs ]]; then
   exec "$TEST_NODE" "$@"
-${installFixture}
 elif [[ " $* " == *" audit "* ]]; then
   printf '{"metadata":{"vulnerabilities":{"critical":0,"high":0,"moderate":0,"low":0,"total":0}}}\\n'
 fi
@@ -285,7 +282,7 @@ exit 0
     await chmod(join(stubs, command), 0o755);
   await chmod(join(privateNode, "bin", "node"), 0o755);
 
-  await execFileAsync("bash", [setupPath.pathname, "--plugin-manager"], {
+  await execFileAsync("bash", [await isolatedSetup(home), "--plugin-manager"], {
     env: {
       ...process.env,
       HOME: home,
@@ -305,8 +302,8 @@ exit 0
 
   const marker = JSON.parse(await readFile(join(data, "omarchy-ring", ".installed"), "utf8"));
   assert.equal(marker.managedNode, true, "a private runtime must be recorded for cleanup");
-  assert.equal(marker.backendVersion, 8);
-  await assertPlaybackHelper(join(data, "omarchy-ring", "ring-mqtt"));
+  assert.equal(marker.backendVersion, 9);
+  await access(join(config, "omarchy-ring", "rtsp.json"));
 
   for (const name of ["bridge", "mqtt"]) {
     const unit = await readFile(join(config, "systemd", "user", `omarchy-ring-${name}.service`), "utf8");
@@ -326,7 +323,7 @@ test("a bad private Node archive is rejected and staging files are removed", asy
     HOME: home, PATH: `${stubs}:${process.env.PATH}`,
     OMARCHY_RING_SYSTEM_NODE: join(home, "missing"),
   };
-  await assert.rejects(execFileAsync("bash", [setupPath.pathname, "--plugin-manager"], { env }),
+  await assert.rejects(execFileAsync("bash", [await isolatedSetup(home), "--plugin-manager"], { env }),
     error => /Node.js checksum did not match/.test(error.stderr));
   const files = await readdir(join(home, ".local", "share", "omarchy-ring"));
   assert.deepEqual(files.filter(name => name.startsWith(".node") || name === "node" || name === ".installed"), []);
